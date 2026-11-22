@@ -157,8 +157,10 @@ impl GammaSink {
     }
 
     /// 投递一批目标值；若上一批还没被取走，就地合并（同设备只留最新值）。
-    fn submit(&self, batch: Vec<(String, f64)>, force: bool) {
-        if batch.is_empty() && !force { return; }
+    /// worker 已停止时拒绝入队：否则任务会永远留在槽位里没人消费。
+    fn submit(&self, batch: Vec<(String, f64)>, force: bool) -> bool {
+        if self.stop.load(Ordering::Acquire) { return false; }
+        if batch.is_empty() && !force { return true; }
         let (m, cv) = &*self.slot;
         let mut g = m.lock().unwrap();
         match g.as_mut() {
@@ -172,10 +174,12 @@ impl GammaSink {
             None => *g = Some(GammaJob { batch, force, clear: false, waiters: Vec::new() }),
         }
         cv.notify_one();
+        true
     }
 
     /// 显示拓扑变化：让 worker 丢弃旧的 DC。
     fn clear(&self) {
+        if self.stop.load(Ordering::Acquire) { return; }
         let (m, cv) = &*self.slot;
         let mut g = m.lock().unwrap();
         match g.as_mut() {
@@ -188,6 +192,7 @@ impl GammaSink {
     /// 等待此前投递的任务（含刚投递的空屏障）全部写入完成。
     /// 用超时轮询 stop，避免 worker 已经退出时永久卡住调用方。
     fn flush(&self) {
+        if self.stop.load(Ordering::Acquire) { return; }
         let done: JobDone = Arc::new((Mutex::new(false), Condvar::new()));
         {
             let (m, cv) = &*self.slot;
