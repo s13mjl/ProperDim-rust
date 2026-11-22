@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 对应 `NativeMethods.IsRunningAsMsix()`：MSIX 包内 exe 目录不可写，直接用 LocalAppData。
@@ -352,18 +352,42 @@ pub fn settings_path() -> PathBuf {
     local_appdata_path()
 }
 
+fn backup_path(p: &Path) -> PathBuf { p.with_extension("json.bak") }
+
+/// 先写同目录临时文件再原子替换，避免关机/崩溃时留下半截 JSON。
+fn write_atomic(p: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = p.with_extension(format!("json.tmp{}", std::process::id()));
+    fs::write(&tmp, text)?;
+    // Windows 上 rename 会替换已存在的目标文件。
+    fs::rename(&tmp, p)
+}
+
 pub fn load() -> AppSettings {
     let p = settings_path();
-    match fs::read_to_string(&p).ok().and_then(|s| parse_json(&s).ok()) {
-        Some(j) => AppSettings::from_json(&j),
-        None => AppSettings::default(),
+    if let Some(j) = fs::read_to_string(&p).ok().and_then(|s| parse_json(&s).ok()) {
+        return AppSettings::from_json(&j);
     }
+    // 主文件写坏了：回退到上一份完好备份，并顺手修复主文件。
+    let bak = backup_path(&p);
+    if let Some(j) = fs::read_to_string(&bak).ok().and_then(|s| parse_json(&s).ok()) {
+        let s = AppSettings::from_json(&j);
+        let _ = write_atomic(&p, &s.to_json());
+        return s;
+    }
+    // 两处都损坏才回默认值；此时不再覆盖文件，留给用户/后续 save 决策。
+    AppSettings::default()
 }
 
 pub fn save(s: &AppSettings) {
     let p = settings_path();
     if let Some(d) = p.parent() { let _ = fs::create_dir_all(d); }
-    let _ = fs::write(&p, s.to_json());
+    let text = s.to_json();
+    // 保留上一份完好配置；主文件哪怕写坏，下次启动也能从备份恢复亮度/日程。
+    if p.exists() { let _ = fs::copy(&p, backup_path(&p)); }
+    if write_atomic(&p, &text).is_err() {
+        // 原子替换失败（例如目标被占用）时退回直接写，至少不丢本次变更。
+        let _ = fs::write(&p, &text);
+    }
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@
 
 # ---- 运行时生成 ----
 settings.json
+settings.json.bak
+settings.json.tmp*
 __properdim_write_test__.tmp
 CrashLogs/
 bench.txt
