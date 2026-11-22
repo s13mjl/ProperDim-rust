@@ -963,7 +963,7 @@ mod tests {
             extra: ExtraApis {
                 dwm_set: None, dpi_for_monitor: None, wts_register: None,
                 wts_unregister: None, package_full_name: None,
-                time_begin: None, time_end: None,
+                time_begin: None, time_end: None, libs: Vec::new(),
             },
             hook: NULL, wts_registered: false, modal_depth: 0,
         };

@@ -15,6 +15,20 @@ use native::*;
 use ui::dialogs::WarningAction;
 use ui::WindowKind;
 
+/// timeBeginPeriod 提升的是系统级计时精度，必须覆盖所有正常/提前退出路径。
+struct TimePeriodGuard {
+    active: bool,
+    time_end: Option<unsafe extern "system" fn(u32) -> u32>,
+}
+impl Drop for TimePeriodGuard {
+    fn drop(&mut self) {
+        if self.active {
+            if let Some(f) = self.time_end { unsafe { f(1); } }
+            self.active = false;
+        }
+    }
+}
+
 fn main() {
     // 崩溃日志（对应 App.LogCrash / CrashLogs）
     std::panic::set_hook(Box::new(|info| {
@@ -67,7 +81,12 @@ fn main() {
     let extra_apis = ExtraApis::load();
     config::set_msix(extra_apis.is_msix());
     // 亮度动画用 16ms 定时器；默认 15.6ms 的时钟粒度会让帧间隔忽长忽短（观感一卡一卡）
-    if let Some(f) = extra_apis.time_begin { unsafe { f(1); } }
+    let time_period = if let Some(f) = extra_apis.time_begin {
+        unsafe { f(1); }
+        TimePeriodGuard { active: true, time_end: extra_apis.time_end }
+    } else {
+        TimePeriodGuard { active: false, time_end: extra_apis.time_end }
+    };
 
     // 4. 控制器窗口（对应隐藏的 MainWindow / TaskbarIcon 宿主）
     let cls = {
@@ -104,6 +123,7 @@ fn main() {
             let t = wide("Startup Error: failed to create controller window");
             let c = wide("ProperDim");
             MessageBoxW(NULL, t.as_ptr(), c.as_ptr(), 0x10);
+            drop(time_period);
             ExitProcess(1);
         }
     }
@@ -149,7 +169,7 @@ fn main() {
         // 必须把 gamma 复位，否则测完屏幕会留在暗的状态
         app::app().backend.shutdown();
         app::tray_remove(controller);
-        if let Some(f) = app::app().extra.time_end { unsafe { f(1); } }
+        drop(time_period);
         unsafe { ExitProcess(0); }
     }
 
@@ -192,7 +212,7 @@ fn main() {
 
     app::unregister_session_notification(controller);
     app::remove_mouse_hook();
-    if let Some(f) = app::app().extra.time_end { unsafe { f(1); } }
+    drop(time_period);
     app::shutdown_app();
 }
 
