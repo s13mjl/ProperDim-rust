@@ -468,6 +468,7 @@ extern "system" {
     pub fn CreateMutexW(lpMutexAttributes: *const c_void, bInitialOwner: BOOL, lpName: *const u16) -> HANDLE;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
     pub fn GetLastError() -> DWORD;
+    pub fn SetLastError(dwErrCode: DWORD);
     pub fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
     pub fn GetTickCount64() -> u64;
     pub fn QueryPerformanceCounter(v: *mut i64) -> BOOL;

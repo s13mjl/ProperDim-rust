@@ -46,8 +46,12 @@ fn main() {
     // 1. 单实例检查（对应 App.xaml.cs 的 Mutex("ProperDim_Unique_Mutex")）
     unsafe {
         let name = wide("ProperDim_Unique_Mutex");
+        // GetLastError 只在失败时有保证；成功返回时它可能残留旧值 183，
+        // 不先清零会把首个实例误判成“已在运行”。
+        SetLastError(0);
         let m = CreateMutexW(std::ptr::null(), FALSE, name.as_ptr());
-        if m == NULL || GetLastError() == 183 /* ERROR_ALREADY_EXISTS */ {
+        let last_error = GetLastError();
+        if m == NULL || last_error == 183 /* ERROR_ALREADY_EXISTS */ {
             ExitProcess(0);
         }
     }
