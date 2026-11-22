@@ -124,7 +124,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         WM_WTSSESSION_CHANGE => { app::handle_session_change(wparam); return 0; }
         WM_POWERBROADCAST => { app::handle_power(wparam); return 0; }
         WM_QUERYENDSESSION => { return 1; }
-        WM_ENDSESSION => { app::handle_end_session(); return 0; }
+        WM_ENDSESSION => { app::handle_end_session(wparam); return 0; }
         _ => {}
     }
 

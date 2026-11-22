@@ -910,10 +910,20 @@ pub fn handle_power(wparam: WPARAM) {
     }
 }
 /// 对应 `App.OnSessionEnding` → EmergencyReset + Exit。
-pub fn handle_end_session() {
+/// `wParam != 0` 才是真的关机/注销；为 0 表示本次结束已被取消，
+/// 此时若停掉 gamma 线程，进程虽还活着但亮度再也无法改变。
+pub fn handle_end_session(wparam: WPARAM) {
+    if wparam == 0 { return; }
     let a = app();
+    if a.is_shutting_down { return; }
+    a.is_shutting_down = true;
+    // 先把当前亮度同步落盘：下次启动 evaluate_missed_schedules() 会用
+    // settings.last_opacity 恢复到关机前的亮度，而不是 100% 或默认值。
     config::save(&a.settings);
+    if a.tray_added { tray_remove(a.hwnd_controller); }
     a.backend.shutdown();
+    // 走正常消息循环退出路径，保证 timeEndPeriod / 会话通知注销也会执行。
+    unsafe { PostQuitMessage(0); }
 }
 
 #[cfg(test)]
