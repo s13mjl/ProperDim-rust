@@ -133,7 +133,7 @@ fn main() {
         let a = app::app();
         let (inc, dec, en) = (a.settings.increase_hotkey.clone(), a.settings.decrease_hotkey.clone(),
             a.settings.hotkeys_enabled);
-        a.backend.register_hotkeys(controller, en, &inc, &dec);
+        let _ = a.backend.register_hotkeys(controller, en, &inc, &dec);
         a.monitors = a.backend.refresh_monitors();
     }
 

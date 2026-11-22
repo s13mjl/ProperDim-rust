@@ -27,7 +27,8 @@ pub trait Backend {
     fn restore_preview(&mut self, value: f64, global_min: f64) { self.apply_brightness(value, global_min, false); }
     fn refresh_monitors(&mut self) -> Vec<MonitorInfo>;
     fn resync_displays(&mut self);
-    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str);
+    /// 返回 false 表示请求了热键但解析/注册失败，UI 应据此撤销“已启用”状态。
+    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str) -> bool;
     fn watchdog_tick(&mut self);
     fn shutdown(&mut self);
     /// 卸载器复位：无条件下发 gamma=1.0 与单位颜色矩阵（绕过 early-return）。
@@ -507,10 +508,10 @@ fn parse_hotkey(s: &str, id: i32) -> Option<(u32, u32)> {
             x if x.len() == 2 && (x.as_bytes()[0] == b'd' || x.as_bytes()[0] == b'D')
                 && x.as_bytes()[1].is_ascii_digit() => x.as_bytes()[1] as u32,
             x if x.starts_with("numpad") && x.len() > 6 => {
-                if let Ok(n) = x[6..].parse::<u32>() { 0x60 + n } else { 0 }
+                match x[6..].parse::<u32>() { Ok(n) if n <= 9 => 0x60 + n, _ => 0 }
             }
                     x if x.starts_with('f') && x.len() > 1 => {
-                        if let Ok(n) = x[1..].parse::<u32>() { 0x6F + n } else { 0 }
+                        match x[1..].parse::<u32>() { Ok(n) if (1..=24).contains(&n) => 0x6F + n, _ => 0 }
                     }
                     x => NAMED_KEYS.iter().find(|(n, _)| *n == x).map(|(_, vk)| *vk).unwrap_or(0),
                 };
@@ -553,14 +554,26 @@ impl Backend for Win32Backend {
         self.refresh_monitors();
         self.apply_brightness(1.0, 0.0, true);
     }
-    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str) {
+    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str) -> bool {
         unsafe {
             UnregisterHotKey(hwnd, HOTKEY_ID_UP);
             UnregisterHotKey(hwnd, HOTKEY_ID_DOWN);
             self.hotkey_hwnd = hwnd;
-            if !enabled { return; }
-            if let Some((m, k)) = parse_hotkey(inc, HOTKEY_ID_UP) { RegisterHotKey(hwnd, HOTKEY_ID_UP, m, k); }
-            if let Some((m, k)) = parse_hotkey(dec, HOTKEY_ID_DOWN) { RegisterHotKey(hwnd, HOTKEY_ID_DOWN, m, k); }
+            if !enabled { return true; }
+            let mut ok = true;
+            for (id, text) in [(HOTKEY_ID_UP, inc), (HOTKEY_ID_DOWN, dec)] {
+                if text.trim().is_empty() { continue; }
+                match parse_hotkey(text, id) {
+                    Some((m, k)) if RegisterHotKey(hwnd, id, m, k) != 0 => {}
+                    _ => ok = false,
+                }
+            }
+            if !ok {
+                // 避免留下“只注册成功一半”的状态
+                UnregisterHotKey(hwnd, HOTKEY_ID_UP);
+                UnregisterHotKey(hwnd, HOTKEY_ID_DOWN);
+            }
+            ok
         }
     }
     fn watchdog_tick(&mut self) {
@@ -622,7 +635,7 @@ impl Backend for StubBackend {
     fn apply_brightness(&mut self, logical: f64, _g: f64, _i: bool) { self.last_brightness = logical; }
     fn refresh_monitors(&mut self) -> Vec<MonitorInfo> { self.monitors.clone() }
     fn resync_displays(&mut self) { self.last_brightness = 1.0; }
-    fn register_hotkeys(&mut self, _h: HWND, _e: bool, _i: &str, _d: &str) {}
+    fn register_hotkeys(&mut self, _h: HWND, _e: bool, _i: &str, _d: &str) -> bool { true }
     fn watchdog_tick(&mut self) {}
     fn shutdown(&mut self) {}
     fn force_reset(&mut self) { self.last_brightness = 1.0; }

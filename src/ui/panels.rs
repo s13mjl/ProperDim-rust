@@ -358,10 +358,13 @@ pub fn record_hotkey(ctx: &mut WindowCtx, id: u32, vk: u32, lparam: LPARAM) {
     let a = app::app();
     if id == ID_INC_TEXT { a.settings.increase_hotkey = text; }
     else if id == ID_DEC_TEXT { a.settings.decrease_hotkey = text; }
-    config::save(&a.settings);
     let (inc, dec, en, hwnd) = (a.settings.increase_hotkey.clone(),
         a.settings.decrease_hotkey.clone(), a.settings.hotkeys_enabled, a.hwnd_controller);
-    a.backend.register_hotkeys(hwnd, en, &inc, &dec);
+    if !a.backend.register_hotkeys(hwnd, en, &inc, &dec) {
+        a.settings.hotkeys_enabled = false;
+        ctx.ui.set_checked(ID_HOTKEY_CHECK, false);
+    }
+    config::save(&a.settings);
     unsafe { InvalidateRect(a.hwnd_panel, std::ptr::null(), FALSE); }
 }
 
@@ -464,7 +467,10 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             if id == ID_HOTKEY_CHECK {
                 let a = app::app();
                 let (inc, dec, en) = (a.settings.increase_hotkey.clone(), a.settings.decrease_hotkey.clone(), v);
-                a.backend.register_hotkeys(a.hwnd_controller, en, &inc, &dec);
+                if !a.backend.register_hotkeys(a.hwnd_controller, en, &inc, &dec) {
+                    a.settings.hotkeys_enabled = false;
+                    ctx.ui.set_checked(ID_HOTKEY_CHECK, false);
+                }
             }
             let mut cr = RECT::default();
             unsafe { GetClientRect(hwnd, &mut cr); }
