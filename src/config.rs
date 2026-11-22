@@ -28,7 +28,15 @@ impl J {
         match self { J::Obj(v) => v.iter().find(|(n, _)| n == k).map(|(_, v)| v), _ => None }
     }
     pub fn as_bool(&self) -> Option<bool> { if let J::Bool(b) = self { Some(*b) } else { None } }
-    pub fn as_f64(&self) -> Option<f64> { match self { J::Num(n) => Some(*n), J::Str(s) => s.parse().ok(), _ => None } }
+    /// 只接受有限数值：Rust 的 `"NaN".parse::<f64>()` 会成功，
+    /// 但 NaN/inf 既不能参与 gamma 计算，也无法序列化成合法 JSON。
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            J::Num(n) if n.is_finite() => Some(*n),
+            J::Str(s) => s.parse::<f64>().ok().filter(|v| v.is_finite()),
+            _ => None,
+        }
+    }
     pub fn as_str(&self) -> Option<&str> { if let J::Str(s) = self { Some(s) } else { None } }
     pub fn as_arr(&self) -> Option<&[J]> { if let J::Arr(a) = self { Some(a) } else { None } }
 }
@@ -142,7 +150,15 @@ fn esc(s: &str) -> String {
     o
 }
 fn numstr(v: f64) -> String {
+    // 兜底：即便上游逻辑漏出 NaN/inf，也绝不向 settings.json 写入非法 JSON。
+    if !v.is_finite() { return "0".to_string(); }
     if (v - v.round()).abs() < 1e-9 { format!("{}", v.round() as i64) } else { format!("{}", v) }
+}
+
+/// 带范围约束的读取：坏数据一律回落到默认值，不让它流进亮度/尺寸计算。
+fn bf(j: &J, k: &str, lo: f64, hi: f64, d: f64) -> f64 {
+    let v = gf(j, k, d);
+    if v.is_finite() { v.clamp(lo, hi) } else { d }
 }
 
 // ---------------------------------------------------------------------------
@@ -252,9 +268,11 @@ impl AppSettings {
             .iter().map(|s| {
                 let t = s.get("Time").and_then(J::as_str).unwrap_or("00:00:00");
                 let parts: Vec<u32> = t.split(':').filter_map(|x| x.parse().ok()).collect();
+                let hour = *parts.first().unwrap_or(&0);
+                let minute = *parts.get(1).unwrap_or(&0);
                 DimSchedule {
-                    time: (*parts.first().unwrap_or(&0), *parts.get(1).unwrap_or(&0)),
-                    brightness: gf(s, "Brightness", 1.0),
+                    time: (hour.min(23), minute.min(59)),
+                    brightness: bf(s, "Brightness", 0.0, 1.0, 1.0),
                     days: gs(s, "Days", ""),
                     last_triggered: gs(s, "LastTriggered", "0001-01-01T00:00:00"),
                 }
@@ -266,24 +284,24 @@ impl AppSettings {
             increase_hotkey: gs(j, "IncreaseHotkey", ""),
             decrease_hotkey: gs(j, "DecreaseHotkey", ""),
             schedule_toggle: gb(j, "ScheduleToggle", d.schedule_toggle),
-            control_panel_left: gf(j, "ControlPanelLeft", d.control_panel_left),
-            control_panel_top: gf(j, "ControlPanelTop", d.control_panel_top),
-            control_panel_width: gf(j, "ControlPanelWidth", d.control_panel_width),
-            control_panel_height: gf(j, "ControlPanelHeight", d.control_panel_height),
-            schedule_dialog_width: gf(j, "ScheduleDialogWidth", d.schedule_dialog_width),
-            schedule_dialog_height: gf(j, "ScheduleDialogHeight", d.schedule_dialog_height),
-            app_info_window_width: gf(j, "AppInfoWindowWidth", d.app_info_window_width),
-            app_info_window_height: gf(j, "AppInfoWindowHeight", d.app_info_window_height),
-            warning_message_width: gf(j, "WarningMessageWidth", d.warning_message_width),
-            warning_message_height: gf(j, "WarningMessageHeight", d.warning_message_height),
-            min_brightness_dialog_width: gf(j, "MinBrightnessDialogWidth", d.min_brightness_dialog_width),
-            min_brightness_dialog_height: gf(j, "MinBrightnessDialogHeight", d.min_brightness_dialog_height),
-            last_opacity: gf(j, "LastOpacity", d.last_opacity),
+            control_panel_left: bf(j, "ControlPanelLeft", -100_000.0, 100_000.0, d.control_panel_left),
+            control_panel_top: bf(j, "ControlPanelTop", -100_000.0, 100_000.0, d.control_panel_top),
+            control_panel_width: bf(j, "ControlPanelWidth", 1.0, 10_000.0, d.control_panel_width),
+            control_panel_height: bf(j, "ControlPanelHeight", 1.0, 10_000.0, d.control_panel_height),
+            schedule_dialog_width: bf(j, "ScheduleDialogWidth", 1.0, 10_000.0, d.schedule_dialog_width),
+            schedule_dialog_height: bf(j, "ScheduleDialogHeight", 1.0, 10_000.0, d.schedule_dialog_height),
+            app_info_window_width: bf(j, "AppInfoWindowWidth", 1.0, 10_000.0, d.app_info_window_width),
+            app_info_window_height: bf(j, "AppInfoWindowHeight", 1.0, 10_000.0, d.app_info_window_height),
+            warning_message_width: bf(j, "WarningMessageWidth", 1.0, 10_000.0, d.warning_message_width),
+            warning_message_height: bf(j, "WarningMessageHeight", 1.0, 10_000.0, d.warning_message_height),
+            min_brightness_dialog_width: bf(j, "MinBrightnessDialogWidth", 1.0, 10_000.0, d.min_brightness_dialog_width),
+            min_brightness_dialog_height: bf(j, "MinBrightnessDialogHeight", 1.0, 10_000.0, d.min_brightness_dialog_height),
+            last_opacity: bf(j, "LastOpacity", 0.0, 1.0, d.last_opacity),
             saved_schedules: schedules,
             use_military_time: gb(j, "UseMilitaryTime", d.use_military_time),
             last_schedule_days: gs(j, "LastScheduleDays", &d.last_schedule_days),
             swap_tray_icon_clicks: gb(j, "SwapTrayIconClicks", d.swap_tray_icon_clicks),
-            global_minimum: gf(j, "GlobalMinimum", d.global_minimum),
+            global_minimum: bf(j, "GlobalMinimum", 0.0, 1.0, d.global_minimum),
         }
     }
     pub fn to_json(&self) -> String {
