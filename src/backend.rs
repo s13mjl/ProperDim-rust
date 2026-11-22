@@ -84,8 +84,14 @@ fn write_gamma(dcs: &mut HashMap<String, HDC>, applied: &mut HashMap<String, f64
         if force {
             let mut cur = RAMP::default();
             if GetDeviceGammaRamp(dc, &mut cur) != 0 {
-                let expected = (hardware * 65535.0) as u16;
-                if ((cur.red[255] as i32) - (expected as i32)).abs() < 256 {
+                // 只看 red[255] 会漏掉第三方只改 G/B 通道的情况；
+                // 对 RGB 三通道各抽查几个点，确认整张 LUT 仍是我们写下的那条曲线。
+                let matches = [255usize, 128, 64].iter().all(|&i| {
+                    let v = ((i as f64 / 255.0) * hardware * 65535.0) as u16;
+                    [cur.red[i], cur.green[i], cur.blue[i]].iter()
+                        .all(|&c| (c as i32 - v as i32).abs() < 256)
+                });
+                if matches {
                     applied.insert(device.to_string(), hardware);
                     return;
                 }
