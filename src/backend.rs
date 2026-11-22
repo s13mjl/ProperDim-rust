@@ -285,6 +285,24 @@ impl Win32Backend {
             }
         }
     }
+
+    /// 复位时无条件写单位矩阵，不走 set_magnification 的缓存早退。
+    fn write_identity_magnification(&mut self) {
+        unsafe {
+            if self.mag_ready {
+                if let Some(set) = self.mag.set_effect {
+                    let mut e = MAGCOLOREFFECT::default();
+                    e.transform = [1.0, 0.0, 0.0, 0.0, 0.0,
+                                   0.0, 1.0, 0.0, 0.0, 0.0,
+                                   0.0, 0.0, 1.0, 0.0, 0.0,
+                                   0.0, 0.0, 0.0, 1.0, 0.0,
+                                   0.0, 0.0, 0.0, 0.0, 1.0];
+                    set(&e);
+                }
+            }
+        }
+        self.current_mag_factor = 1.0;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -550,12 +568,18 @@ impl Backend for Win32Backend {
         self.sink.submit(items, true);
     }
     fn shutdown(&mut self) {
-        let batch: Vec<(String, f64)> = self.monitors.iter()
-            .map(|m| (m.device_name.clone(), 1.0)).collect();
+        // monitors 可能因枚举失败而为空；targets 里仍留有曾调暗过的设备名，
+        // 取并集才能保证“退出/关机后屏幕不留暗档”。
+        let mut names: Vec<String> = self.monitors.iter()
+            .map(|m| m.device_name.clone()).collect();
+        for k in self.targets.keys() {
+            if !names.contains(k) { names.push(k.clone()); }
+        }
+        let batch: Vec<(String, f64)> = names.into_iter().map(|n| (n, 1.0)).collect();
         self.sink.submit(batch, true);
         // 等待 worker 把复位写完，避免进程退出时屏幕还留在暗的状态
         self.sink.stop();
-        self.set_magnification(1.0);
+        self.write_identity_magnification();
         unsafe {
             UnregisterHotKey(self.hotkey_hwnd, HOTKEY_ID_UP);
             UnregisterHotKey(self.hotkey_hwnd, HOTKEY_ID_DOWN);
@@ -570,20 +594,7 @@ impl Backend for Win32Backend {
         self.sink.clear();
         self.sink.submit(batch, true);
         self.sink.flush();
-        unsafe {
-            if self.mag_ready {
-                if let Some(set) = self.mag.set_effect {
-                    let mut e = MAGCOLOREFFECT::default();
-                    e.transform = [1.0, 0.0, 0.0, 0.0, 0.0,
-                                   0.0, 1.0, 0.0, 0.0, 0.0,
-                                   0.0, 0.0, 1.0, 0.0, 0.0,
-                                   0.0, 0.0, 0.0, 1.0, 0.0,
-                                   0.0, 0.0, 0.0, 0.0, 1.0];
-                    set(&e);
-                }
-            }
-        }
-        self.current_mag_factor = 1.0;
+        self.write_identity_magnification();
     }
     fn is_demo(&self) -> bool { false }
 }
