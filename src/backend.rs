@@ -33,6 +33,8 @@ pub trait Backend {
     fn shutdown(&mut self);
     /// 卸载器复位：无条件下发 gamma=1.0 与单位颜色矩阵（绕过 early-return）。
     fn force_reset(&mut self);
+    /// panic 钩子专用：直接写硬件，不访问 worker、不 join，避免自连接死锁。
+    fn emergency_reset(&mut self);
     fn is_demo(&self) -> bool;
 }
 
@@ -620,6 +622,30 @@ impl Backend for Win32Backend {
         self.sink.flush();
         self.write_identity_magnification();
     }
+    fn emergency_reset(&mut self) {
+        // 崩溃路径上不能碰 GammaSink::stop()（内含 join）：若 panic 来自 worker
+        // 自身，join 当前线程会死锁。这里只用当前线程尽力写一次 1.0。
+        let mut ramp = RAMP::default();
+        for i in 0..256 {
+            let v = ((i as f64 / 255.0) * 65535.0) as u16;
+            ramp.red[i] = v; ramp.green[i] = v; ramp.blue[i] = v;
+        }
+        let mut names: Vec<String> = self.monitors.iter().map(|m| m.device_name.clone()).collect();
+        for k in self.targets.keys() {
+            if !names.contains(k) { names.push(k.clone()); }
+        }
+        for n in names {
+            unsafe {
+                let dcn = wide(&n);
+                let dc = CreateDCW(std::ptr::null(), dcn.as_ptr(), std::ptr::null(), std::ptr::null());
+                if dc != NULL {
+                    SetDeviceGammaRamp(dc, &ramp);
+                    DeleteDC(dc);
+                }
+            }
+        }
+        self.write_identity_magnification();
+    }
     fn is_demo(&self) -> bool { false }
 }
 
@@ -650,6 +676,7 @@ impl Backend for StubBackend {
     fn watchdog_tick(&mut self) {}
     fn shutdown(&mut self) {}
     fn force_reset(&mut self) { self.last_brightness = 1.0; }
+    fn emergency_reset(&mut self) {}
     fn is_demo(&self) -> bool { true }
 }
 

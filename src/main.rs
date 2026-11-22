@@ -26,8 +26,9 @@ fn main() {
         let name = format!("Crash_{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.txt",
             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         let _ = std::fs::write(dir.join(name), format!("{}", info));
-        // 对应 App.xaml.cs 的 UnhandledException -> LogCrash + EmergencyReset
-        if app::has_app() { app::app().backend.shutdown(); }
+        // 对应 App.xaml.cs 的 UnhandledException -> LogCrash + EmergencyReset。
+        // 只做无 join 的直接复位：panic 若来自 gamma worker，shutdown() 会自连接死锁。
+        if app::has_app() { app::app().backend.emergency_reset(); }
     }));
 
     let args: Vec<String> = std::env::args().collect();
