@@ -173,8 +173,9 @@ fn main() {
         unsafe { ExitProcess(0); }
     }
 
-    // 6. 恢复亮度 / 补偿错过的计划（对应 EvaluateMissedSchedules）
-    app::evaluate_missed_schedules(true);
+    // 6. 只初始化日程状态，不应用亮度：屏幕保持启动前的原始亮度。
+    // 日程到点仍会由 TIMER_SCHEDULE 正常触发。
+    app::init_schedule_state();
 
     // 7. 按配置显示控制面板（对应 ShowOnStartup）
     if app::app().settings.show_on_startup { app::show_control_panel(); }

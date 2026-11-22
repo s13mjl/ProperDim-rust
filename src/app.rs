@@ -529,6 +529,21 @@ fn now_iso(st: &SYSTEMTIME) -> String {
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond)
 }
 
+/// 启动时只做日程状态自修复，**不碰屏幕亮度**。
+/// 屏幕必须保持启动前的原始亮度，直到用户手动调节或日程到点触发。
+pub fn init_schedule_state() {
+    let st = local_now();
+    let mut a = app();
+    let mut dirty = false;
+    for s in &mut a.settings.saved_schedules {
+        if iso_minutes(&s.last_triggered) == i64::MIN {
+            s.last_triggered = now_iso(&st);
+            dirty = true;
+        }
+    }
+    if dirty { config::save(&a.settings); }
+}
+
 /// 1:1 对应 `MainWindow.EvaluateMissedSchedules()`：回溯 7 天、逐条比对 LastTriggered。
 pub fn evaluate_missed_schedules(animate: bool) {
     let st = local_now();
@@ -930,8 +945,8 @@ pub fn handle_end_session(wparam: WPARAM) {
     let mut a = app();
     if a.is_shutting_down { return; }
     a.is_shutting_down = true;
-    // 先把当前亮度同步落盘：下次启动 evaluate_missed_schedules() 会用
-    // settings.last_opacity 恢复到关机前的亮度，而不是 100% 或默认值。
+    // 同步落盘设置（含用户手动设定的亮度），但启动时不自动应用：
+    // 屏幕保持系统原始亮度，直到用户手动调节或日程触发。
     config::save(&a.settings);
     if a.tray_added { tray_remove(a.hwnd_controller); }
     a.backend.shutdown();
