@@ -351,9 +351,11 @@ pub fn record_hotkey(ctx: &mut WindowCtx, id: u32, vk: u32, lparam: LPARAM) {
         if n > 0 { from_wide_buf(&buf) } else { String::new() }
     };
     let key = wpf_key_name(vk, &raw_name);
-    if !key.is_empty() { parts.push(key); }
+    // 对齐上游：主键为 None 时整个按键不记录，避免保存 "Ctrl + Alt" 这类
+    // 后端 parse_hotkey 必然解析失败、但 UI 看起来已设置好的热键。
+    if key.is_empty() { return; }
+    parts.push(key);
     let text = parts.join(" + ");
-    if text.is_empty() { return; }
     ctx.ui.set_text(id, &text);
     let a = app::app();
     if id == ID_INC_TEXT { a.settings.increase_hotkey = text; }
