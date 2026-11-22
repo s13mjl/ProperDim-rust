@@ -460,6 +460,8 @@ unsafe extern "system" fn enum_monitor_proc(hmon: HWND, _hdc: HDC, _r: *mut RECT
         gamma_supported = GetDeviceGammaRamp(d, &mut test) != 0;
         DeleteDC(d);
     }
+    // 同一 GDI 设备名可能被回调多次；去重避免一个批次内重复写同一 HDC。
+    if ctx.out.iter().any(|m| m.device_name == device) { return TRUE; }
     ctx.out.push(MonitorInfo {
         handle: hmon, device_name: device.clone(),
         friendly_name: if nice.is_empty() { friendly_name(&device, &adapter_string) } else { nice },
