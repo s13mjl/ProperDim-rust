@@ -355,7 +355,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             let sc = app::app().scale;
             let lw = (w as f64 / sc).round();
             let lh = (h as f64 / sc).round();
-            let a = app::app();
+            let mut a = app::app();
             match ctx.kind {
                 WindowKind::ControlPanel => {
                     a.settings.control_panel_width = lw; a.settings.control_panel_height = lh;
@@ -387,7 +387,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             if ctx.kind == WindowKind::ControlPanel {
                 let mut r = RECT::default();
                 GetWindowRect(hwnd, &mut r);
-                let a = app::app();
+                let mut a = app::app();
                 a.settings.control_panel_left = r.left as f64;
                 a.settings.control_panel_top = r.top as f64;
                 app::trigger_save();

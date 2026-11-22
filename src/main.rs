@@ -107,7 +107,7 @@ fn main() {
     let dpi = unsafe { GetDpiForWindow(controller) };
     let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
     {
-        let a = app::app();
+        let mut a = app::app();
         a.hwnd_controller = controller;
         a.scale = scale;
         // 按实际 DPI 取对应尺寸的图标资源（16px 给托盘/标题栏，64px 给 Info 窗口大图）
@@ -130,7 +130,7 @@ fn main() {
         SetTimer(controller, app::TIMER_WATCHDOG, 1_000, std::ptr::null());
     }
     {
-        let a = app::app();
+        let mut a = app::app();
         let (inc, dec, en) = (a.settings.increase_hotkey.clone(), a.settings.decrease_hotkey.clone(),
             a.settings.hotkeys_enabled);
         let _ = a.backend.register_hotkeys(controller, en, &inc, &dec);

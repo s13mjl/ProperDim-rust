@@ -88,7 +88,20 @@ pub struct AnimState {
 static mut APP: *mut App = std::ptr::null_mut();
 
 pub fn init(a: App) { unsafe { APP = Box::into_raw(Box::new(a)); } }
-pub fn app() -> &'static mut App { unsafe { &mut *APP } }
+
+/// 全局状态的短生命周期句柄。借用只在字段访问期间产生，
+/// 避免旧实现里 `app()` 返回 `&'static mut App` 导致的多重可变别名 UB。
+pub struct AppRef { _marker: std::marker::PhantomData<&'static mut App> }
+
+impl std::ops::Deref for AppRef {
+    type Target = App;
+    fn deref(&self) -> &App { unsafe { &*APP } }
+}
+impl std::ops::DerefMut for AppRef {
+    fn deref_mut(&mut self) -> &mut App { unsafe { &mut *APP } }
+}
+
+pub fn app() -> AppRef { AppRef { _marker: std::marker::PhantomData } }
 pub fn has_app() -> bool { unsafe { !APP.is_null() } }
 
 pub fn now_ms() -> u64 { unsafe { GetTickCount64() } }
@@ -245,14 +258,14 @@ pub fn refresh_panel_list() {
 
 /// 对应 `WarningMessage.ShowDialog` / 各对话框的 ShowDialog：禁用主窗口。
 pub fn begin_modal() {
-    let a = app();
+    let mut a = app();
     a.modal_depth += 1;
     if a.modal_depth == 1 && a.hwnd_panel != NULL {
         unsafe { EnableWindow(a.hwnd_panel, FALSE); }
     }
 }
 pub fn end_modal() {
-    let a = app();
+    let mut a = app();
     a.modal_depth = a.modal_depth.saturating_sub(1);
     if a.modal_depth == 0 && a.hwnd_panel != NULL {
         unsafe { EnableWindow(a.hwnd_panel, TRUE); }
@@ -261,7 +274,7 @@ pub fn end_modal() {
 
 /// 对应 `ControlPanel_IsVisibleChanged`：面板隐藏时关闭所有子窗口。
 pub fn close_child_windows() {
-    let a = app();
+    let mut a = app();
     let mut closed = 0u32;
     for h in [a.hwnd_schedule, a.hwnd_min, a.hwnd_info, a.hwnd_warning] {
         if h != NULL { unsafe { DestroyWindow(h); } closed += 1; }
@@ -274,7 +287,7 @@ pub fn close_child_windows() {
 }
 
 pub fn show_control_panel() {
-    let a = app();
+    let mut a = app();
     if a.hwnd_panel == NULL { a.hwnd_panel = ui::panels::create_control_panel(a.instance); }
     let h = a.hwnd_panel;
     if h == NULL { return; }
@@ -293,7 +306,7 @@ pub fn show_control_panel() {
     }
 }
 pub fn toggle_control_panel() {
-    let a = app();
+    let mut a = app();
     let now = now_ms();
     if now - a.last_toggle_tick < 300 { return; }
     a.last_toggle_tick = now;
@@ -320,7 +333,7 @@ pub fn hide_control_panel(handle_closure: bool) {
 // 亮度 / 动画
 // ---------------------------------------------------------------------------
 pub fn apply_brightness(logical: f64, animate: bool, ignore_minimum: bool, duration_ms: u64, linear: bool) {
-    let a = app();
+    let mut a = app();
     // 对应 ApplyBrightness 第 1 步：不忽略最小值时逻辑亮度下限是 0.01（Math.Max(0.01, ...)）
     let l = if ignore_minimum { logical.clamp(0.0, 1.0) } else { logical.clamp(0.01, 1.0) };
     let min = a.settings.global_minimum;
@@ -376,7 +389,7 @@ pub fn apply_brightness(logical: f64, animate: bool, ignore_minimum: bool, durat
 pub fn anim_active() -> bool { has_app() && app().anim.active }
 
 pub fn anim_tick() {
-    let a = app();
+    let mut a = app();
     if !a.anim.active { return; }
     let elapsed = qpc_ms(qpc_now() - a.anim.start);
     let t = (elapsed / a.anim.duration_ms as f64).min(1.0);
@@ -395,7 +408,7 @@ pub fn anim_tick() {
 }
 
 pub fn on_hotkey(id: i32) {
-    let a = app();
+    let mut a = app();
     if !a.settings.hotkeys_enabled { return; }
     let now = now_ms();
     if now - a.last_hotkey_tick < 75 { return; }
@@ -419,7 +432,7 @@ pub fn quick_set(v: f64) {
 }
 
 pub fn start_preview(v: f64) {
-    let a = app();
+    let mut a = app();
     if !a.preview_active { a.preview_restore = a.current_brightness; }
     a.preview_active = true;
     a.preview_isolated = true;
@@ -427,7 +440,7 @@ pub fn start_preview(v: f64) {
 }
 /// 对应 `ControlPanel.ApplyPreview(value, animate:false)`：拖动预览时连续改写，不重置还原点。
 pub fn preview_value(v: f64) {
-    let a = app();
+    let mut a = app();
     if !a.preview_active {
         a.preview_restore = a.current_brightness;
         a.preview_active = true;
@@ -436,7 +449,7 @@ pub fn preview_value(v: f64) {
     a.backend.set_preview(v);
 }
 pub fn stop_preview() {
-    let a = app();
+    let mut a = app();
     if !a.preview_active { return; }
     a.preview_active = false;
     a.preview_isolated = false;
@@ -454,7 +467,7 @@ pub fn stop_preview() {
 // 计划调度 / 保存 / 定时器
 // ---------------------------------------------------------------------------
 pub fn trigger_save() {
-    let a = app();
+    let mut a = app();
     a.save_pending = true;
     unsafe { SetTimer(a.hwnd_controller, TIMER_SAVE, 1000, std::ptr::null()); }
 }
@@ -481,7 +494,7 @@ pub fn schedule_tick() {
             (s.days.is_empty() || s.days.contains(full) || s.days.contains(short))
     });
     let Some(i) = idx else { return; };
-    let a = app();
+    let mut a = app();
     a.last_triggered = (h, m);
     let v = a.settings.saved_schedules[i].brightness;
     a.settings.saved_schedules[i].last_triggered = format!("{:04}-{:02}-{:02}T{:02}:{:02}:00",
@@ -521,7 +534,7 @@ pub fn evaluate_missed_schedules(animate: bool) {
     let st = local_now();
     let now_day = days_from_civil(st.wYear as i32, st.wMonth as u32, st.wDay as u32);
     let now_m = now_day * 1440 + (st.wHour as i64) * 60 + st.wMinute as i64;
-    let a = app();
+    let mut a = app();
     if !a.settings.schedule_toggle || a.settings.saved_schedules.is_empty() {
         let v = a.settings.last_opacity;
         apply_brightness(v, animate, false, 1500, false);
@@ -548,7 +561,7 @@ pub fn evaluate_missed_schedules(animate: bool) {
             }
         }
     }
-    let a = app();
+    let mut a = app();
     if let Some(i) = most_recent_missed {
         let v = a.settings.saved_schedules[i].brightness;
         a.settings.saved_schedules[i].last_triggered = now_iso(&st);
@@ -588,21 +601,21 @@ pub fn bench() {
 
     // A. 后端：逻辑→硬件 + gamma LUT + Magnification
     time_it(&mut out, "apply_brightness(后端)", n, |i| {
-        let a = app();
+        let mut a = app();
         let g = a.settings.global_minimum;
         let v = if i % 2 == 0 { 0.600 } else { 0.605 };
         a.backend.apply_brightness(v, g, false);
     });
     // A2. 同值（走 0.001 早退，不写硬件）→ 与 A 的差值就是 SetDeviceGammaRamp 本身
     time_it(&mut out, "apply_brightness(同值早退)", n, |_| {
-        let a = app();
+        let mut a = app();
         let g = a.settings.global_minimum;
         let v = 0.600;
         a.backend.apply_brightness(v, g, false);
     });
     // A3. 低于 50%（会走 MagSetFullscreenColorEffect）
     time_it(&mut out, "apply_brightness(<50%,含放大)", 50, |i| {
-        let a = app();
+        let mut a = app();
         let g = a.settings.global_minimum;
         let v = if i % 2 == 0 { 0.400 } else { 0.405 };
         a.backend.apply_brightness(v, g, false);
@@ -676,12 +689,12 @@ pub fn handle_timer(id: usize) {
     match id {
         TIMER_SCHEDULE => schedule_tick(),
         TIMER_SAVE => {
-            let a = app();
+            let mut a = app();
             if a.save_pending { a.save_pending = false; config::save(&a.settings); }
             unsafe { KillTimer(a.hwnd_controller, TIMER_SAVE); }
         }
         TIMER_DEBOUNCE => {
-            let a = app();
+            let mut a = app();
             unsafe { KillTimer(a.hwnd_controller, TIMER_DEBOUNCE); }
             a.monitors = a.backend.refresh_monitors();
             let v = a.settings.last_opacity;
@@ -690,7 +703,7 @@ pub fn handle_timer(id: usize) {
         TIMER_WATCHDOG => app().backend.watchdog_tick(),
         // TIMER_ANIM 不再使用：动画由消息循环驱动
         TIMER_SESSION_UNLOCK => {
-            let a = app();
+            let mut a = app();
             unsafe { KillTimer(a.hwnd_controller, TIMER_SESSION_UNLOCK); }
             a.monitors = a.backend.refresh_monitors();
             a.last_hardware = a.locked_hardware;
@@ -698,7 +711,7 @@ pub fn handle_timer(id: usize) {
             evaluate_missed_schedules(true);
         }
         TIMER_POWER_RESUME => {
-            let a = app();
+            let mut a = app();
             unsafe { KillTimer(a.hwnd_controller, TIMER_POWER_RESUME); }
             a.monitors = a.backend.refresh_monitors();
         }
@@ -711,7 +724,7 @@ pub fn debounce_refresh() {
 }
 
 pub fn resync_displays() {
-    let a = app();
+    let mut a = app();
     a.backend.resync_displays();
     a.settings.last_opacity = 1.0;
     a.current_brightness = 1.0;
@@ -722,7 +735,7 @@ pub fn resync_displays() {
 }
 
 pub fn shutdown_app() {
-    let a = app();
+    let mut a = app();
     if a.is_shutting_down { return; }
     a.is_shutting_down = true;
     // 对应 ShutdownApp：先关掉 QuickDim 菜单，避免隐藏时回调再触碰已销毁对象
@@ -775,7 +788,7 @@ pub fn tray_modify_icon(hwnd: HWND, icon: HICON) {
 pub fn refresh_tray_icon() {
     let icon = load_icon(crate::ui::s(16));
     if icon == NULL { return; }
-    let a = app();
+    let mut a = app();
     let old = a.icon;
     a.icon = icon;
     tray_modify_icon(a.hwnd_controller, icon);
@@ -838,7 +851,7 @@ pub unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPAR
     if code >= HC_ACTION && wparam == WM_MOUSEWHEEL_HOOK as usize {
         let hs = &*(lparam as *const MSLLHOOKSTRUCT);
         let delta = ((hs.mouse_data >> 16) & 0xFFFF) as u16 as i16 as i32;
-        let a = app();
+        let mut a = app();
         if a.hwnd_tray_menu != NULL && IsWindowVisible(a.hwnd_tray_menu) != 0 {
             let cur = (a.current_brightness * 100.0).round() as i32;
             let fine = GetAsyncKeyState(VK_CONTROL) != 0 || GetAsyncKeyState(0x02) != 0;
@@ -860,13 +873,13 @@ pub unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPAR
     CallNextHookEx(h, code, wparam, lparam)
 }
 pub fn install_mouse_hook() {
-    let a = app();
+    let mut a = app();
     if a.hook != NULL { return; }
     let fp: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT = mouse_hook;
     unsafe { a.hook = SetWindowsHookExW(WH_MOUSE_LL, fp as *const c_void, NULL as HINSTANCE, 0); }
 }
 pub fn remove_mouse_hook() {
-    let a = app();
+    let mut a = app();
     if a.hook != NULL {
         unsafe { UnhookWindowsHookEx(a.hook); }
         a.hook = NULL;
@@ -874,13 +887,13 @@ pub fn remove_mouse_hook() {
 }
 
 pub fn register_session_notification(hwnd: HWND) {
-    let a = app();
+    let mut a = app();
     if let Some(f) = a.extra.wts_register {
         unsafe { if f(hwnd, NOTIFY_FOR_THIS_SESSION) != 0 { a.wts_registered = true; } }
     }
 }
 pub fn unregister_session_notification(hwnd: HWND) {
-    let a = app();
+    let mut a = app();
     if a.wts_registered {
         if let Some(f) = a.extra.wts_unregister { unsafe { f(hwnd); } }
         a.wts_registered = false;
@@ -890,7 +903,7 @@ pub fn unregister_session_notification(hwnd: HWND) {
 /// 对应 `SystemEvents_SessionSwitch`（Lock 记录 / Unlock 延迟 1 秒恢复）。
 pub fn handle_session_change(wparam: WPARAM) {
     match wparam {
-        WTS_SESSION_LOCK => { let a = app(); a.locked_hardware = a.last_hardware; }
+        WTS_SESSION_LOCK => { let mut a = app(); a.locked_hardware = a.last_hardware; }
         WTS_SESSION_UNLOCK => {
             let a = app();
             unsafe { SetTimer(a.hwnd_controller, TIMER_SESSION_UNLOCK, 1000, std::ptr::null()); }
@@ -901,7 +914,7 @@ pub fn handle_session_change(wparam: WPARAM) {
 /// 对应 `SystemEvents_PowerModeChanged`。
 pub fn handle_power(wparam: WPARAM) {
     match wparam {
-        PBT_APMSUSPEND => { let a = app(); a.locked_hardware = a.last_hardware; }
+        PBT_APMSUSPEND => { let mut a = app(); a.locked_hardware = a.last_hardware; }
         PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
             let a = app();
             unsafe { SetTimer(a.hwnd_controller, TIMER_POWER_RESUME, 1000, std::ptr::null()); }
@@ -914,7 +927,7 @@ pub fn handle_power(wparam: WPARAM) {
 /// 此时若停掉 gamma 线程，进程虽还活着但亮度再也无法改变。
 pub fn handle_end_session(wparam: WPARAM) {
     if wparam == 0 { return; }
-    let a = app();
+    let mut a = app();
     if a.is_shutting_down { return; }
     a.is_shutting_down = true;
     // 先把当前亮度同步落盘：下次启动 evaluate_missed_schedules() 会用

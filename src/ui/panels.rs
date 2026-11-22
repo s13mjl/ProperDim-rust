@@ -357,7 +357,7 @@ pub fn record_hotkey(ctx: &mut WindowCtx, id: u32, vk: u32, lparam: LPARAM) {
     parts.push(key);
     let text = parts.join(" + ");
     ctx.ui.set_text(id, &text);
-    let a = app::app();
+    let mut a = app::app();
     if id == ID_INC_TEXT { a.settings.increase_hotkey = text; }
     else if id == ID_DEC_TEXT { a.settings.decrease_hotkey = text; }
     let (inc, dec, en, hwnd) = (a.settings.increase_hotkey.clone(),
@@ -452,7 +452,7 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             }
         }
         Event::Check(id, v) => {
-            let a = app::app();
+            let mut a = app::app();
             match id {
                 ID_SCHEDULE_CHECK => {
                     a.settings.schedule_toggle = v;
@@ -467,9 +467,10 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             }
             app::trigger_save();
             if id == ID_HOTKEY_CHECK {
-                let a = app::app();
+                let mut a = app::app();
                 let (inc, dec, en) = (a.settings.increase_hotkey.clone(), a.settings.decrease_hotkey.clone(), v);
-                if !a.backend.register_hotkeys(a.hwnd_controller, en, &inc, &dec) {
+                let hwnd = a.hwnd_controller;
+                if !a.backend.register_hotkeys(hwnd, en, &inc, &dec) {
                     a.settings.hotkeys_enabled = false;
                     ctx.ui.set_checked(ID_HOTKEY_CHECK, false);
                 }
@@ -643,7 +644,7 @@ pub fn on_tray_menu(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
 }
 
 pub fn show_tray_menu() {
-    let a = app::app();
+    let mut a = app::app();
     if a.hwnd_tray_menu == NULL { a.hwnd_tray_menu = create_tray_menu(); }
     let h = a.hwnd_tray_menu;
     if h == NULL { return; }
@@ -726,7 +727,7 @@ pub fn sync_brightness(hwnd: HWND, v: f64) {
 }
 
 pub fn toggle_tray_menu() {
-    let a = app::app();
+    let mut a = app::app();
     let now = app::now_ms();
     if now - a.last_toggle_tick < 300 { return; }
     a.last_toggle_tick = now;
