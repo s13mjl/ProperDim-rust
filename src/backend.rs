@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct MonitorInfo {
@@ -41,12 +42,16 @@ pub trait Backend {
 // 而亮度动画每帧只有 16ms 预算。把它放在 UI 线程上必然导致帧间隔 16/31ms 抖动。
 // 这里用一个专用线程 + 「只保留最新值」的合并槽：UI 线程只投递，永不阻塞。
 // ---------------------------------------------------------------------------
+/// 任务消费完的通知点，供 flush() 等待“复位真的写到了硬件上”。
+type JobDone = Arc<(Mutex<bool>, Condvar)>;
+
 #[derive(Default)]
 struct GammaJob {
     /// (设备名, 目标硬件亮度)
     batch: Vec<(String, f64)>,
     force: bool,
     clear: bool,
+    waiters: Vec<JobDone>,
 }
 
 struct GammaSink {
@@ -127,6 +132,11 @@ impl GammaSink {
                             for (dev, v) in j.batch {
                                 write_gamma(&mut dcs, &mut applied, &mut ramp, &dev, v, j.force);
                             }
+                            for w in j.waiters {
+                                let (m, cv) = &*w;
+                                *m.lock().unwrap() = true;
+                                cv.notify_all();
+                            }
                         }
                         None => { if st2.load(Ordering::Acquire) { break; } }
                     }
@@ -152,7 +162,7 @@ impl GammaSink {
                 }
                 j.force |= force;
             }
-            None => *g = Some(GammaJob { batch, force, clear: false }),
+            None => *g = Some(GammaJob { batch, force, clear: false, waiters: Vec::new() }),
         }
         cv.notify_one();
     }
@@ -163,9 +173,33 @@ impl GammaSink {
         let mut g = m.lock().unwrap();
         match g.as_mut() {
             Some(j) => j.clear = true,
-            None => *g = Some(GammaJob { batch: Vec::new(), force: false, clear: true }),
+            None => *g = Some(GammaJob { batch: Vec::new(), force: false, clear: true, waiters: Vec::new() }),
         }
         cv.notify_one();
+    }
+
+    /// 等待此前投递的任务（含刚投递的空屏障）全部写入完成。
+    /// 用超时轮询 stop，避免 worker 已经退出时永久卡住调用方。
+    fn flush(&self) {
+        let done: JobDone = Arc::new((Mutex::new(false), Condvar::new()));
+        {
+            let (m, cv) = &*self.slot;
+            let mut g = m.lock().unwrap();
+            match g.as_mut() {
+                Some(j) => j.waiters.push(Arc::clone(&done)),
+                None => *g = Some(GammaJob {
+                    batch: Vec::new(), force: false, clear: false,
+                    waiters: vec![Arc::clone(&done)],
+                }),
+            }
+            cv.notify_one();
+        }
+        let (m, cv) = &*done;
+        let mut finished = m.lock().unwrap();
+        while !*finished && !self.stop.load(Ordering::Acquire) {
+            let (guard, _) = cv.wait_timeout(finished, Duration::from_millis(100)).unwrap();
+            finished = guard;
+        }
     }
 
     /// 停止并等待（会先把待处理的写入做完，保证退出时亮度被复位）。
@@ -530,22 +564,12 @@ impl Backend for Win32Backend {
         self.mag_ready = false;
     }
     fn force_reset(&mut self) {
-        let names: Vec<String> = self.monitors.iter().map(|m| m.device_name.clone()).collect();
-        let mut ramp = RAMP::default();
-        for n in &names {
-            unsafe {
-                let dcn = wide(n);
-                let dc = CreateDCW(std::ptr::null(), dcn.as_ptr(), std::ptr::null(), std::ptr::null());
-                if dc != NULL {
-                    for i in 0..256 {
-                        let v = ((i as f64 / 255.0) * 65535.0) as u16;
-                        ramp.red[i] = v; ramp.green[i] = v; ramp.blue[i] = v;
-                    }
-                    SetDeviceGammaRamp(dc, &ramp);
-                    DeleteDC(dc);
-                }
-            }
-        }
+        // 必须通过 worker 复位：否则队列中残留的暗档任务会在复位后立刻把屏幕重新调暗。
+        let batch: Vec<(String, f64)> = self.monitors.iter()
+            .map(|m| (m.device_name.clone(), 1.0)).collect();
+        self.sink.clear();
+        self.sink.submit(batch, true);
+        self.sink.flush();
         unsafe {
             if self.mag_ready {
                 if let Some(set) = self.mag.set_effect {
