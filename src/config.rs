@@ -44,6 +44,15 @@ impl J {
 struct Parser<'a> { b: &'a [u8], i: usize }
 impl<'a> Parser<'a> {
     fn ws(&mut self) { while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() { self.i += 1; } }
+    /// 严格匹配一个字面量，避免 "trueX" / "nullable" 这类垃圾混进配置。
+    fn literal(&mut self, word: &[u8], val: J) -> Result<J, String> {
+        if self.b.get(self.i..self.i + word.len()) == Some(word) {
+            self.i += word.len();
+            Ok(val)
+        } else {
+            Err("bad literal".into())
+        }
+    }
     fn val(&mut self) -> Result<J, String> {
         self.ws();
         if self.i >= self.b.len() { return Err("eof".into()); }
@@ -51,9 +60,9 @@ impl<'a> Parser<'a> {
             b'{' => self.obj(),
             b'[' => self.arr(),
             b'"' => Ok(J::Str(self.string()?)),
-            b't' => { self.i += 4; Ok(J::Bool(true)) }
-            b'f' => { self.i += 5; Ok(J::Bool(false)) }
-            b'n' => { self.i += 4; Ok(J::Null) }
+            b't' => self.literal(b"true", J::Bool(true)),
+            b'f' => self.literal(b"false", J::Bool(false)),
+            b'n' => self.literal(b"null", J::Null),
             _ => self.num(),
         }
     }
@@ -88,6 +97,14 @@ impl<'a> Parser<'a> {
         }
         Ok(J::Arr(v))
     }
+    /// 读取 \\uXXXX；不足四位或非法十六进制时返回 None（不推进游标）。
+    fn hex4(&mut self) -> Option<u16> {
+        if self.i + 4 > self.b.len() { return None; }
+        let h = std::str::from_utf8(&self.b[self.i..self.i + 4]).ok()?;
+        let n = u16::from_str_radix(h, 16).ok()?;
+        self.i += 4;
+        Some(n)
+    }
     fn string(&mut self) -> Result<String, String> {
         self.ws();
         if self.i >= self.b.len() || self.b[self.i] != b'"' { return Err("expected string".into()); }
@@ -105,11 +122,25 @@ impl<'a> Parser<'a> {
                         b'n' => bytes.push(b'\n'), b'r' => bytes.push(b'\r'), b't' => bytes.push(b'\t'),
                         b'b' => bytes.push(8), b'f' => bytes.push(12),
                         b'u' => {
-                            if self.i + 4 > self.b.len() { return Err("bad unicode".into()); }
-                            let h = std::str::from_utf8(&self.b[self.i..self.i + 4]).unwrap_or("0000");
-                            self.i += 4;
-                            if let Ok(n) = u32::from_str_radix(h, 16) {
-                                if let Some(ch) = char::from_u32(n) {
+                            let Some(n) = self.hex4() else { return Err("bad unicode".into()); };
+                            if (0xD800..=0xDBFF).contains(&n) {
+                                // 高代理：必须与紧随的低代理合并，否则非 BMP 字符会丢失
+                                if self.b.get(self.i) == Some(&b'\\') && self.b.get(self.i + 1) == Some(&b'u') {
+                                    self.i += 2;
+                                    if let Some(lo) = self.hex4() {
+                                        if (0xDC00..=0xDFFF).contains(&lo) {
+                                            let cp = 0x10000 + (((n as u32 - 0xD800) << 10) | (lo as u32 - 0xDC00));
+                                            if let Some(ch) = char::from_u32(cp) {
+                                                let mut buf = [0u8; 4];
+                                                bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                }
+                                // 孤立高代理：丢弃
+                            } else if !(0xDC00..=0xDFFF).contains(&n) {
+                                if let Some(ch) = char::from_u32(n as u32) {
                                     let mut buf = [0u8; 4];
                                     bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
                                 }
@@ -135,7 +166,13 @@ impl<'a> Parser<'a> {
         s.parse::<f64>().map(J::Num).map_err(|_| "bad number".into())
     }
 }
-pub fn parse_json(s: &str) -> Result<J, String> { Parser { b: s.as_bytes(), i: 0 }.val() }
+pub fn parse_json(s: &str) -> Result<J, String> {
+    let mut p = Parser { b: s.as_bytes(), i: 0 };
+    let v = p.val()?;
+    p.ws();
+    if p.i != p.b.len() { return Err("trailing data".into()); }
+    Ok(v)
+}
 
 fn esc(s: &str) -> String {
     let mut o = String::new();
