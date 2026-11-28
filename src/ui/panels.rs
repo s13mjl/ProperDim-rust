@@ -95,8 +95,10 @@ pub fn create_control_panel(_instance: HINSTANCE) -> HWND {
     // 需要任务栏按钮与最小化能力，因此不能是 TOOLWINDOW 弹窗
     ctx.win_style = WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU;
     let a = app::app();
-    // 对应 Window_Loaded：宽度上限 525、强制 350/200 宽高比
-    let cw = a.settings.control_panel_width.min(525.0) as i32;
+    // 对应 Window_Loaded：宽度上限 525、强制 350/200 宽高比。
+    // 下限必须兜住历史坏配置（0/1），否则创建出 1px 窗口，进程在但看不见。
+    let raw_cw = a.settings.control_panel_width;
+    let cw = if raw_cw < 200.0 { 350.0 } else { raw_cw.min(525.0) } as i32;
     let ch = (cw as f64 / (350.0 / 200.0)).round() as i32;
     let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let (vx, vy, vw, vh) = unsafe {

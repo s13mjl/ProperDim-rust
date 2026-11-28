@@ -291,6 +291,23 @@ pub fn show_control_panel() {
     if a.hwnd_panel == NULL { a.hwnd_panel = ui::panels::create_control_panel(a.instance); }
     let h = a.hwnd_panel;
     if h == NULL { return; }
+    // 自愈：若历史坏配置造出了一个极小窗口，在这里恢复成正常尺寸。
+    // 这样无需重启程序，点一次托盘就能把面板找回来。
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r);
+        let (sx, sy) = (ui::s(350), ui::s(200));
+        if r.right - r.left < sx / 2 || r.bottom - r.top < sy / 2 {
+            let (vx, vy, sw, sh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            let x = vx + (if sw > 0 { sw } else { GetSystemMetrics(SM_CXSCREEN) }) / 2 - sx / 2;
+            let y = vy + (if sh > 0 { sh } else { GetSystemMetrics(SM_CYSCREEN) }) / 2 - sy / 2;
+            MoveWindow(h, x, y, sx, sy, FALSE);
+            a.settings.control_panel_width = 350.0;
+            a.settings.control_panel_height = 200.0;
+            trigger_save();
+        }
+    }
     // 对应 ShowControlPanel：每次显示都把 Tab 归零（Dispatcher.BeginInvoke(ApplicationIdle)）
     ui::panels::reset_panel_state(h);
     // 对应 ControlPanel_IsVisibleChanged / SyncSliderWithOpacity / OnActivated

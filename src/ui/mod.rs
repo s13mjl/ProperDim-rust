@@ -351,46 +351,55 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         WM_SIZE => {
             let w = loword(lparam as usize); let h = hiword(lparam as usize);
             theme::apply_round_region(hwnd, w, h, s(8));
-            // 对应各窗口的 Window_SizeChanged：持久化尺寸
-            let sc = app::app().scale;
-            let lw = (w as f64 / sc).round();
-            let lh = (h as f64 / sc).round();
-            let mut a = app::app();
-            match ctx.kind {
-                WindowKind::ControlPanel => {
-                    a.settings.control_panel_width = lw; a.settings.control_panel_height = lh;
-                    app::trigger_save();
+            // 最小化时 wParam=SIZE_MINIMIZED、w/h=0。若把 0 写进配置，
+            // 下次启动会按 0 尺寸创建窗口，表现为“进程在、窗口看不见”。
+            // 同理过滤其它 0 尺寸消息（窗口刚创建/销毁时也可能出现）。
+            if wparam != SIZE_MINIMIZED && w > 0 && h > 0 {
+                let sc = app::app().scale;
+                let lw = (w as f64 / sc).round();
+                let lh = (h as f64 / sc).round();
+                let mut a = app::app();
+                match ctx.kind {
+                    WindowKind::ControlPanel => {
+                        a.settings.control_panel_width = lw; a.settings.control_panel_height = lh;
+                        app::trigger_save();
+                    }
+                    WindowKind::ScheduleDialog => {
+                        a.settings.schedule_dialog_width = lw; a.settings.schedule_dialog_height = lh;
+                        app::trigger_save();
+                    }
+                    WindowKind::MinDialog => {
+                        a.settings.min_brightness_dialog_width = lw; a.settings.min_brightness_dialog_height = lh;
+                        app::trigger_save();
+                    }
+                    WindowKind::InfoWindow => {
+                        a.settings.app_info_window_width = lw; a.settings.app_info_window_height = lh;
+                        app::trigger_save();
+                    }
+                    WindowKind::Warning => {
+                        a.settings.warning_message_width = lw; a.settings.warning_message_height = lh;
+                        app::trigger_save();
+                    }
+                    _ => {}
                 }
-                WindowKind::ScheduleDialog => {
-                    a.settings.schedule_dialog_width = lw; a.settings.schedule_dialog_height = lh;
-                    app::trigger_save();
-                }
-                WindowKind::MinDialog => {
-                    a.settings.min_brightness_dialog_width = lw; a.settings.min_brightness_dialog_height = lh;
-                    app::trigger_save();
-                }
-                WindowKind::InfoWindow => {
-                    a.settings.app_info_window_width = lw; a.settings.app_info_window_height = lh;
-                    app::trigger_save();
-                }
-                WindowKind::Warning => {
-                    a.settings.warning_message_width = lw; a.settings.warning_message_height = lh;
-                    app::trigger_save();
-                }
-                _ => {}
             }
             relayout(ctx, w, h);
             return 0;
         }
         WM_MOVE => {
-            // 对应 Window_LocationChanged：持久化窗口位置
-            if ctx.kind == WindowKind::ControlPanel {
+            // 对应 Window_LocationChanged：持久化窗口位置。
+            // 最小化时 Windows 会把窗口挪到 (-32000,-32000)，必须跳过，
+            // 否则这个屏幕外坐标会被保存，下次启动位置校验失败、状态错乱。
+            if ctx.kind == WindowKind::ControlPanel
+                && unsafe { IsIconic(hwnd) } == 0 {
                 let mut r = RECT::default();
                 GetWindowRect(hwnd, &mut r);
-                let mut a = app::app();
-                a.settings.control_panel_left = r.left as f64;
-                a.settings.control_panel_top = r.top as f64;
-                app::trigger_save();
+                if r.left > -30_000 && r.top > -30_000 {
+                    let mut a = app::app();
+                    a.settings.control_panel_left = r.left as f64;
+                    a.settings.control_panel_top = r.top as f64;
+                    app::trigger_save();
+                }
             }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }

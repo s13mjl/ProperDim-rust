@@ -323,8 +323,16 @@ impl AppSettings {
             schedule_toggle: gb(j, "ScheduleToggle", d.schedule_toggle),
             control_panel_left: bf(j, "ControlPanelLeft", -100_000.0, 100_000.0, d.control_panel_left),
             control_panel_top: bf(j, "ControlPanelTop", -100_000.0, 100_000.0, d.control_panel_top),
-            control_panel_width: bf(j, "ControlPanelWidth", 1.0, 10_000.0, d.control_panel_width),
-            control_panel_height: bf(j, "ControlPanelHeight", 1.0, 10_000.0, d.control_panel_height),
+            // 尺寸下限不能是 1：历史配置里被写入过 0，1px 窗口肉眼不可见。
+            // 恢复到默认 350/200，保证任何情况下都能看到面板。
+            control_panel_width: {
+                let v = bf(j, "ControlPanelWidth", 1.0, 10_000.0, d.control_panel_width);
+                if v < 200.0 { d.control_panel_width } else { v }
+            },
+            control_panel_height: {
+                let v = bf(j, "ControlPanelHeight", 1.0, 10_000.0, d.control_panel_height);
+                if v < 120.0 { d.control_panel_height } else { v }
+            },
             schedule_dialog_width: bf(j, "ScheduleDialogWidth", 1.0, 10_000.0, d.schedule_dialog_width),
             schedule_dialog_height: bf(j, "ScheduleDialogHeight", 1.0, 10_000.0, d.schedule_dialog_height),
             app_info_window_width: bf(j, "AppInfoWindowWidth", 1.0, 10_000.0, d.app_info_window_width),
