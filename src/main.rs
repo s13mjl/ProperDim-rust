@@ -1,4 +1,4 @@
-//! ProperDim 1.4.6 — Rust + 纯 Win32/GDI + 原生菜单 1:1 移植版入口。
+//! ProperDim 1.5.0 — Rust + 纯 Win32/GDI + 原生菜单 1:1 移植版入口。
 //! 对应 `App.xaml.cs::OnStartup` / `MainWindow` 的启动流程与消息循环。
 #![allow(static_mut_refs)]
 #![windows_subsystem = "windows"]
