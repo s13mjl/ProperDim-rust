@@ -37,6 +37,8 @@ pub const WM_CREATE: UINT = 0x0001;
 pub const WM_DESTROY: UINT = 0x0002;
 pub const WM_NCDESTROY: UINT = 0x0082;
 pub const WM_SIZE: UINT = 0x0005;
+/// WM_SIZE 的 wParam：窗口被最小化，此时 lParam 里的宽高都是 0。
+pub const SIZE_MINIMIZED: WPARAM = 0;
 pub const WM_MOVE: UINT = 0x0003;
 pub const WM_PAINT: UINT = 0x000F;
 pub const WM_CLOSE: UINT = 0x0010;
@@ -363,6 +365,7 @@ extern "system" {
     pub fn DestroyWindow(hWnd: HWND) -> BOOL;
     pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
     pub fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    pub fn IsIconic(hWnd: HWND) -> BOOL;
     pub fn SetWindowPos(hWnd: HWND, hWndInsertAfter: HWND, x: i32, y: i32, cx: i32, cy: i32, uFlags: u32) -> BOOL;
     pub fn MoveWindow(hWnd: HWND, x: i32, y: i32, w: i32, h: i32, repaint: BOOL) -> BOOL;
     pub fn GetWindowRect(hWnd: HWND, lpRect: *mut RECT) -> BOOL;
@@ -468,6 +471,7 @@ extern "system" {
     pub fn CreateMutexW(lpMutexAttributes: *const c_void, bInitialOwner: BOOL, lpName: *const u16) -> HANDLE;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
     pub fn GetLastError() -> DWORD;
+    pub fn SetLastError(dwErrCode: DWORD);
     pub fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
     pub fn GetTickCount64() -> u64;
     pub fn QueryPerformanceCounter(v: *mut i64) -> BOOL;
@@ -511,10 +515,16 @@ pub struct Magnification {
     pub init: Option<FnMagInitialize>,
     pub uninit: Option<FnMagUninitialize>,
     pub set_effect: Option<FnMagSetFullscreenColorEffect>,
+    libs: Vec<HMODULE>,
+}
+impl Drop for Magnification {
+    fn drop(&mut self) {
+        for &h in &self.libs { unsafe { FreeLibrary(h); } }
+    }
 }
 impl Magnification {
     pub fn load() -> Self {
-        let empty = Magnification { init: None, uninit: None, set_effect: None };
+        let empty = Magnification { init: None, uninit: None, set_effect: None, libs: Vec::new() };
         unsafe {
             let lib = wide("Magnification.dll");
             let h = LoadLibraryW(lib.as_ptr());
@@ -526,11 +536,15 @@ impl Magnification {
             let a = get(b"MagInitialize");
             let b = get(b"MagUninitialize");
             let c = get(b"MagSetFullscreenColorEffect");
-            if a.is_null() || b.is_null() || c.is_null() { return empty; }
+            if a.is_null() || b.is_null() || c.is_null() {
+                FreeLibrary(h);
+                return empty;
+            }
             Magnification {
                 init: Some(std::mem::transmute::<*const c_void, FnMagInitialize>(a)),
                 uninit: Some(std::mem::transmute::<*const c_void, FnMagUninitialize>(b)),
                 set_effect: Some(std::mem::transmute::<*const c_void, FnMagSetFullscreenColorEffect>(c)),
+                libs: vec![h],
             }
         }
     }
@@ -677,6 +691,12 @@ pub struct ExtraApis {
     /// winmm 的 timeBeginPeriod / timeEndPeriod：提高系统时钟粒度，让 16ms 动画定时器稳定。
     pub time_begin: Option<FnTimePeriod>,
     pub time_end: Option<FnTimePeriod>,
+    libs: Vec<HMODULE>,
+}
+impl Drop for ExtraApis {
+    fn drop(&mut self) {
+        for &h in &self.libs { unsafe { FreeLibrary(h); } }
+    }
 }
 impl ExtraApis {
     pub fn load() -> Self {
@@ -685,9 +705,12 @@ impl ExtraApis {
             unsafe { GetProcAddress(h, n.as_ptr()) }
         }
         unsafe {
-            let get = |lib: &str| -> HMODULE {
+            let mut libs: Vec<HMODULE> = Vec::new();
+            let mut get = |lib: &str| -> HMODULE {
                 let w = wide(lib);
-                LoadLibraryW(w.as_ptr())
+                let h = LoadLibraryW(w.as_ptr());
+                if h != NULL { libs.push(h); }
+                h
             };
             let dwm = get("dwmapi.dll");
             let shcore = get("shcore.dll");
@@ -696,7 +719,7 @@ impl ExtraApis {
             let winmm = get("winmm.dll");
             let mut out = ExtraApis { dwm_set: None, dpi_for_monitor: None,
                 wts_register: None, wts_unregister: None, package_full_name: None,
-                time_begin: None, time_end: None };
+                time_begin: None, time_end: None, libs };
             let p = proc(dwm, b"DwmSetWindowAttribute");
             if !p.is_null() { out.dwm_set = Some(std::mem::transmute::<*const c_void, FnDwmSetWindowAttribute>(p)); }
             let p = proc(shcore, b"GetDpiForMonitor");

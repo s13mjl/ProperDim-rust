@@ -15,6 +15,20 @@ use native::*;
 use ui::dialogs::WarningAction;
 use ui::WindowKind;
 
+/// timeBeginPeriod 提升的是系统级计时精度，必须覆盖所有正常/提前退出路径。
+struct TimePeriodGuard {
+    active: bool,
+    time_end: Option<unsafe extern "system" fn(u32) -> u32>,
+}
+impl Drop for TimePeriodGuard {
+    fn drop(&mut self) {
+        if self.active {
+            if let Some(f) = self.time_end { unsafe { f(1); } }
+            self.active = false;
+        }
+    }
+}
+
 fn main() {
     // 崩溃日志（对应 App.LogCrash / CrashLogs）
     std::panic::set_hook(Box::new(|info| {
@@ -26,8 +40,9 @@ fn main() {
         let name = format!("Crash_{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.txt",
             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         let _ = std::fs::write(dir.join(name), format!("{}", info));
-        // 对应 App.xaml.cs 的 UnhandledException -> LogCrash + EmergencyReset
-        if app::has_app() { app::app().backend.shutdown(); }
+        // 对应 App.xaml.cs 的 UnhandledException -> LogCrash + EmergencyReset。
+        // 只做无 join 的直接复位：panic 若来自 gamma worker，shutdown() 会自连接死锁。
+        if app::has_app() { app::app().backend.emergency_reset(); }
     }));
 
     let args: Vec<String> = std::env::args().collect();
@@ -45,8 +60,12 @@ fn main() {
     // 1. 单实例检查（对应 App.xaml.cs 的 Mutex("ProperDim_Unique_Mutex")）
     unsafe {
         let name = wide("ProperDim_Unique_Mutex");
+        // GetLastError 只在失败时有保证；成功返回时它可能残留旧值 183，
+        // 不先清零会把首个实例误判成“已在运行”。
+        SetLastError(0);
         let m = CreateMutexW(std::ptr::null(), FALSE, name.as_ptr());
-        if m == NULL || GetLastError() == 183 /* ERROR_ALREADY_EXISTS */ {
+        let last_error = GetLastError();
+        if m == NULL || last_error == 183 /* ERROR_ALREADY_EXISTS */ {
             ExitProcess(0);
         }
     }
@@ -62,7 +81,12 @@ fn main() {
     let extra_apis = ExtraApis::load();
     config::set_msix(extra_apis.is_msix());
     // 亮度动画用 16ms 定时器；默认 15.6ms 的时钟粒度会让帧间隔忽长忽短（观感一卡一卡）
-    if let Some(f) = extra_apis.time_begin { unsafe { f(1); } }
+    let time_period = if let Some(f) = extra_apis.time_begin {
+        unsafe { f(1); }
+        TimePeriodGuard { active: true, time_end: extra_apis.time_end }
+    } else {
+        TimePeriodGuard { active: false, time_end: extra_apis.time_end }
+    };
 
     // 4. 控制器窗口（对应隐藏的 MainWindow / TaskbarIcon 宿主）
     let cls = {
@@ -100,6 +124,7 @@ fn main() {
             let t = wide("Startup Error: failed to create controller window");
             let c = wide("ProperDim");
             MessageBoxW(NULL, t.as_ptr(), c.as_ptr(), 0x10);
+            drop(time_period);
             ExitProcess(1);
         }
     }
@@ -108,7 +133,7 @@ fn main() {
     let dpi = unsafe { GetDpiForWindow(controller) };
     let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
     {
-        let a = app::app();
+        let mut a = app::app();
         a.hwnd_controller = controller;
         a.scale = scale;
         // 按实际 DPI 取对应尺寸的图标资源（16px 给托盘/标题栏，64px 给 Info 窗口大图）
@@ -131,10 +156,10 @@ fn main() {
         SetTimer(controller, app::TIMER_WATCHDOG, 1_000, std::ptr::null());
     }
     {
-        let a = app::app();
+        let mut a = app::app();
         let (inc, dec, en) = (a.settings.increase_hotkey.clone(), a.settings.decrease_hotkey.clone(),
             a.settings.hotkeys_enabled);
-        a.backend.register_hotkeys(controller, en, &inc, &dec);
+        let _ = a.backend.register_hotkeys(controller, en, &inc, &dec);
         a.monitors = a.backend.refresh_monitors();
     }
 
@@ -145,12 +170,13 @@ fn main() {
         // 必须把 gamma 复位，否则测完屏幕会留在暗的状态
         app::app().backend.shutdown();
         app::tray_remove(controller);
-        if let Some(f) = app::app().extra.time_end { unsafe { f(1); } }
+        drop(time_period);
         unsafe { ExitProcess(0); }
     }
 
-    // 6. 恢复亮度 / 补偿错过的计划（对应 EvaluateMissedSchedules）
-    app::evaluate_missed_schedules(true);
+    // 6. 只初始化日程状态，不应用亮度：屏幕保持启动前的原始亮度。
+    // 日程到点仍会由 TIMER_SCHEDULE 正常触发。
+    app::init_schedule_state();
 
     // 7. 按配置显示控制面板（对应 ShowOnStartup）
     if app::app().settings.show_on_startup { app::show_control_panel(); }
@@ -189,7 +215,7 @@ fn main() {
 
     app::unregister_session_notification(controller);
     app::remove_mouse_hook();
-    if let Some(f) = app::app().extra.time_end { unsafe { f(1); } }
+    drop(time_period);
     app::shutdown_app();
 }
 

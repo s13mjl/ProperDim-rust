@@ -114,7 +114,7 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
 // ScheduleDialog / Event Scheduler
 // ---------------------------------------------------------------------------
 pub fn show_schedule(edit: Option<usize>) {
-    let a = app::app();
+    let mut a = app::app();
     a.edit_schedule_index = edit;
     let st = a.settings.clone();
     unsafe {
@@ -336,7 +336,7 @@ fn add_schedule(_ctx: &mut WindowCtx, hwnd: HWND) {
     for (i, d) in short.iter().enumerate() {
         if days[i] { if !day_str.is_empty() { day_str.push_str(", "); } day_str.push_str(d); }
     }
-    let a = app::app();
+    let mut a = app::app();
     // 对应 ValidateTime：时间相同且星期集合有交集才算冲突
     let duplicate = a.settings.saved_schedules.iter().enumerate().any(|(i, sc)| {
         if sc.time != time || Some(i) == a.edit_schedule_index { return false; }
@@ -427,7 +427,7 @@ pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             ID_MIN_PREVIEW => app::start_preview(unsafe { MIN_VALUE }),
             ID_MIN_OK => {
                 let v = unsafe { MIN_VALUE };
-                let a = app::app();
+                let mut a = app::app();
                 a.settings.global_minimum = v;
                 config::save(&a.settings);
                 let cur = a.current_brightness;
@@ -559,7 +559,7 @@ pub fn show_warning(title: &str, message: &str, ok_only: bool, custom: &str, act
         WARN_OK_ONLY = ok_only;
         WARN_CUSTOM = if custom.is_empty() { "OK".into() } else { custom.to_string() };
     }
-    let a = app::app();
+    let mut a = app::app();
     a.warning_action = action;
     a.warning_result = None;
     let hwnd = &mut a.hwnd_warning as *mut HWND;
@@ -589,7 +589,7 @@ pub fn layout_warning(ctx: &mut WindowCtx, w: i32, _h: i32) {
 pub fn on_warning(_ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
     if let Event::Click(id) = ev {
         let yes = id == ID_WARN_YES;
-        let a = app::app();
+        let mut a = app::app();
         a.warning_result = Some(yes);
         let action = a.warning_action;
         unsafe { ShowWindow(hwnd, SW_HIDE); }

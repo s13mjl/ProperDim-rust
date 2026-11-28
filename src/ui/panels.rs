@@ -95,8 +95,10 @@ pub fn create_control_panel(_instance: HINSTANCE) -> HWND {
     // 需要任务栏按钮与最小化能力，因此不能是 TOOLWINDOW 弹窗
     ctx.win_style = WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU;
     let a = app::app();
-    // 对应 Window_Loaded：宽度上限 525、强制 350/200 宽高比
-    let cw = a.settings.control_panel_width.min(525.0) as i32;
+    // 对应 Window_Loaded：宽度上限 525、强制 350/200 宽高比。
+    // 下限必须兜住历史坏配置（0/1），否则创建出 1px 窗口，进程在但看不见。
+    let raw_cw = a.settings.control_panel_width;
+    let cw = if raw_cw < 200.0 { 350.0 } else { raw_cw.min(525.0) } as i32;
     let ch = (cw as f64 / (350.0 / 200.0)).round() as i32;
     let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let (vx, vy, vw, vh) = unsafe {
@@ -351,17 +353,22 @@ pub fn record_hotkey(ctx: &mut WindowCtx, id: u32, vk: u32, lparam: LPARAM) {
         if n > 0 { from_wide_buf(&buf) } else { String::new() }
     };
     let key = wpf_key_name(vk, &raw_name);
-    if !key.is_empty() { parts.push(key); }
+    // 对齐上游：主键为 None 时整个按键不记录，避免保存 "Ctrl + Alt" 这类
+    // 后端 parse_hotkey 必然解析失败、但 UI 看起来已设置好的热键。
+    if key.is_empty() { return; }
+    parts.push(key);
     let text = parts.join(" + ");
-    if text.is_empty() { return; }
     ctx.ui.set_text(id, &text);
-    let a = app::app();
+    let mut a = app::app();
     if id == ID_INC_TEXT { a.settings.increase_hotkey = text; }
     else if id == ID_DEC_TEXT { a.settings.decrease_hotkey = text; }
-    config::save(&a.settings);
     let (inc, dec, en, hwnd) = (a.settings.increase_hotkey.clone(),
         a.settings.decrease_hotkey.clone(), a.settings.hotkeys_enabled, a.hwnd_controller);
-    a.backend.register_hotkeys(hwnd, en, &inc, &dec);
+    if !a.backend.register_hotkeys(hwnd, en, &inc, &dec) {
+        a.settings.hotkeys_enabled = false;
+        ctx.ui.set_checked(ID_HOTKEY_CHECK, false);
+    }
+    config::save(&a.settings);
     unsafe { InvalidateRect(a.hwnd_panel, std::ptr::null(), FALSE); }
 }
 
@@ -447,7 +454,7 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             }
         }
         Event::Check(id, v) => {
-            let a = app::app();
+            let mut a = app::app();
             match id {
                 ID_SCHEDULE_CHECK => {
                     a.settings.schedule_toggle = v;
@@ -462,9 +469,13 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             }
             app::trigger_save();
             if id == ID_HOTKEY_CHECK {
-                let a = app::app();
+                let mut a = app::app();
                 let (inc, dec, en) = (a.settings.increase_hotkey.clone(), a.settings.decrease_hotkey.clone(), v);
-                a.backend.register_hotkeys(a.hwnd_controller, en, &inc, &dec);
+                let hwnd = a.hwnd_controller;
+                if !a.backend.register_hotkeys(hwnd, en, &inc, &dec) {
+                    a.settings.hotkeys_enabled = false;
+                    ctx.ui.set_checked(ID_HOTKEY_CHECK, false);
+                }
             }
             let mut cr = RECT::default();
             unsafe { GetClientRect(hwnd, &mut cr); }
@@ -636,7 +647,7 @@ pub fn on_tray_menu(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
 }
 
 pub fn show_tray_menu() {
-    let a = app::app();
+    let mut a = app::app();
     if a.hwnd_tray_menu == NULL { a.hwnd_tray_menu = create_tray_menu(); }
     let h = a.hwnd_tray_menu;
     if h == NULL { return; }
@@ -719,7 +730,7 @@ pub fn sync_brightness(hwnd: HWND, v: f64) {
 }
 
 pub fn toggle_tray_menu() {
-    let a = app::app();
+    let mut a = app::app();
     let now = app::now_ms();
     if now - a.last_toggle_tick < 300 { return; }
     a.last_toggle_tick = now;

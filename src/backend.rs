@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct MonitorInfo {
@@ -26,11 +27,14 @@ pub trait Backend {
     fn restore_preview(&mut self, value: f64, global_min: f64) { self.apply_brightness(value, global_min, false); }
     fn refresh_monitors(&mut self) -> Vec<MonitorInfo>;
     fn resync_displays(&mut self);
-    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str);
+    /// 返回 false 表示请求了热键但解析/注册失败，UI 应据此撤销“已启用”状态。
+    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str) -> bool;
     fn watchdog_tick(&mut self);
     fn shutdown(&mut self);
     /// 卸载器复位：无条件下发 gamma=1.0 与单位颜色矩阵（绕过 early-return）。
     fn force_reset(&mut self);
+    /// panic 钩子专用：直接写硬件，不访问 worker、不 join，避免自连接死锁。
+    fn emergency_reset(&mut self);
     fn is_demo(&self) -> bool;
 }
 
@@ -41,12 +45,16 @@ pub trait Backend {
 // 而亮度动画每帧只有 16ms 预算。把它放在 UI 线程上必然导致帧间隔 16/31ms 抖动。
 // 这里用一个专用线程 + 「只保留最新值」的合并槽：UI 线程只投递，永不阻塞。
 // ---------------------------------------------------------------------------
+/// 任务消费完的通知点，供 flush() 等待“复位真的写到了硬件上”。
+type JobDone = Arc<(Mutex<bool>, Condvar)>;
+
 #[derive(Default)]
 struct GammaJob {
     /// (设备名, 目标硬件亮度)
     batch: Vec<(String, f64)>,
     force: bool,
     clear: bool,
+    waiters: Vec<JobDone>,
 }
 
 struct GammaSink {
@@ -78,8 +86,14 @@ fn write_gamma(dcs: &mut HashMap<String, HDC>, applied: &mut HashMap<String, f64
         if force {
             let mut cur = RAMP::default();
             if GetDeviceGammaRamp(dc, &mut cur) != 0 {
-                let expected = (hardware * 65535.0) as u16;
-                if ((cur.red[255] as i32) - (expected as i32)).abs() < 256 {
+                // 只看 red[255] 会漏掉第三方只改 G/B 通道的情况；
+                // 对 RGB 三通道各抽查几个点，确认整张 LUT 仍是我们写下的那条曲线。
+                let matches = [255usize, 128, 64].iter().all(|&i| {
+                    let v = ((i as f64 / 255.0) * hardware * 65535.0) as u16;
+                    [cur.red[i], cur.green[i], cur.blue[i]].iter()
+                        .all(|&c| (c as i32 - v as i32).abs() < 256)
+                });
+                if matches {
                     applied.insert(device.to_string(), hardware);
                     return;
                 }
@@ -127,6 +141,11 @@ impl GammaSink {
                             for (dev, v) in j.batch {
                                 write_gamma(&mut dcs, &mut applied, &mut ramp, &dev, v, j.force);
                             }
+                            for w in j.waiters {
+                                let (m, cv) = &*w;
+                                *m.lock().unwrap() = true;
+                                cv.notify_all();
+                            }
                         }
                         None => { if st2.load(Ordering::Acquire) { break; } }
                     }
@@ -140,8 +159,10 @@ impl GammaSink {
     }
 
     /// 投递一批目标值；若上一批还没被取走，就地合并（同设备只留最新值）。
-    fn submit(&self, batch: Vec<(String, f64)>, force: bool) {
-        if batch.is_empty() && !force { return; }
+    /// worker 已停止时拒绝入队：否则任务会永远留在槽位里没人消费。
+    fn submit(&self, batch: Vec<(String, f64)>, force: bool) -> bool {
+        if self.stop.load(Ordering::Acquire) { return false; }
+        if batch.is_empty() && !force { return true; }
         let (m, cv) = &*self.slot;
         let mut g = m.lock().unwrap();
         match g.as_mut() {
@@ -152,20 +173,47 @@ impl GammaSink {
                 }
                 j.force |= force;
             }
-            None => *g = Some(GammaJob { batch, force, clear: false }),
+            None => *g = Some(GammaJob { batch, force, clear: false, waiters: Vec::new() }),
         }
         cv.notify_one();
+        true
     }
 
     /// 显示拓扑变化：让 worker 丢弃旧的 DC。
     fn clear(&self) {
+        if self.stop.load(Ordering::Acquire) { return; }
         let (m, cv) = &*self.slot;
         let mut g = m.lock().unwrap();
         match g.as_mut() {
             Some(j) => j.clear = true,
-            None => *g = Some(GammaJob { batch: Vec::new(), force: false, clear: true }),
+            None => *g = Some(GammaJob { batch: Vec::new(), force: false, clear: true, waiters: Vec::new() }),
         }
         cv.notify_one();
+    }
+
+    /// 等待此前投递的任务（含刚投递的空屏障）全部写入完成。
+    /// 用超时轮询 stop，避免 worker 已经退出时永久卡住调用方。
+    fn flush(&self) {
+        if self.stop.load(Ordering::Acquire) { return; }
+        let done: JobDone = Arc::new((Mutex::new(false), Condvar::new()));
+        {
+            let (m, cv) = &*self.slot;
+            let mut g = m.lock().unwrap();
+            match g.as_mut() {
+                Some(j) => j.waiters.push(Arc::clone(&done)),
+                None => *g = Some(GammaJob {
+                    batch: Vec::new(), force: false, clear: false,
+                    waiters: vec![Arc::clone(&done)],
+                }),
+            }
+            cv.notify_one();
+        }
+        let (m, cv) = &*done;
+        let mut finished = m.lock().unwrap();
+        while !*finished && !self.stop.load(Ordering::Acquire) {
+            let (guard, _) = cv.wait_timeout(finished, Duration::from_millis(100)).unwrap();
+            finished = guard;
+        }
     }
 
     /// 停止并等待（会先把待处理的写入做完，保证退出时亮度被复位）。
@@ -250,6 +298,24 @@ impl Win32Backend {
                 }
             }
         }
+    }
+
+    /// 复位时无条件写单位矩阵，不走 set_magnification 的缓存早退。
+    fn write_identity_magnification(&mut self) {
+        unsafe {
+            if self.mag_ready {
+                if let Some(set) = self.mag.set_effect {
+                    let mut e = MAGCOLOREFFECT::default();
+                    e.transform = [1.0, 0.0, 0.0, 0.0, 0.0,
+                                   0.0, 1.0, 0.0, 0.0, 0.0,
+                                   0.0, 0.0, 1.0, 0.0, 0.0,
+                                   0.0, 0.0, 0.0, 1.0, 0.0,
+                                   0.0, 0.0, 0.0, 0.0, 1.0];
+                    set(&e);
+                }
+            }
+        }
+        self.current_mag_factor = 1.0;
     }
 }
 
@@ -394,6 +460,8 @@ unsafe extern "system" fn enum_monitor_proc(hmon: HWND, _hdc: HDC, _r: *mut RECT
         gamma_supported = GetDeviceGammaRamp(d, &mut test) != 0;
         DeleteDC(d);
     }
+    // 同一 GDI 设备名可能被回调多次；去重避免一个批次内重复写同一 HDC。
+    if ctx.out.iter().any(|m| m.device_name == device) { return TRUE; }
     ctx.out.push(MonitorInfo {
         handle: hmon, device_name: device.clone(),
         friendly_name: if nice.is_empty() { friendly_name(&device, &adapter_string) } else { nice },
@@ -455,10 +523,10 @@ fn parse_hotkey(s: &str, id: i32) -> Option<(u32, u32)> {
             x if x.len() == 2 && (x.as_bytes()[0] == b'd' || x.as_bytes()[0] == b'D')
                 && x.as_bytes()[1].is_ascii_digit() => x.as_bytes()[1] as u32,
             x if x.starts_with("numpad") && x.len() > 6 => {
-                if let Ok(n) = x[6..].parse::<u32>() { 0x60 + n } else { 0 }
+                match x[6..].parse::<u32>() { Ok(n) if n <= 9 => 0x60 + n, _ => 0 }
             }
                     x if x.starts_with('f') && x.len() > 1 => {
-                        if let Ok(n) = x[1..].parse::<u32>() { 0x6F + n } else { 0 }
+                        match x[1..].parse::<u32>() { Ok(n) if (1..=24).contains(&n) => 0x6F + n, _ => 0 }
                     }
                     x => NAMED_KEYS.iter().find(|(n, _)| *n == x).map(|(_, vk)| *vk).unwrap_or(0),
                 };
@@ -501,14 +569,26 @@ impl Backend for Win32Backend {
         self.refresh_monitors();
         self.apply_brightness(1.0, 0.0, true);
     }
-    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str) {
+    fn register_hotkeys(&mut self, hwnd: HWND, enabled: bool, inc: &str, dec: &str) -> bool {
         unsafe {
             UnregisterHotKey(hwnd, HOTKEY_ID_UP);
             UnregisterHotKey(hwnd, HOTKEY_ID_DOWN);
             self.hotkey_hwnd = hwnd;
-            if !enabled { return; }
-            if let Some((m, k)) = parse_hotkey(inc, HOTKEY_ID_UP) { RegisterHotKey(hwnd, HOTKEY_ID_UP, m, k); }
-            if let Some((m, k)) = parse_hotkey(dec, HOTKEY_ID_DOWN) { RegisterHotKey(hwnd, HOTKEY_ID_DOWN, m, k); }
+            if !enabled { return true; }
+            let mut ok = true;
+            for (id, text) in [(HOTKEY_ID_UP, inc), (HOTKEY_ID_DOWN, dec)] {
+                if text.trim().is_empty() { continue; }
+                match parse_hotkey(text, id) {
+                    Some((m, k)) if RegisterHotKey(hwnd, id, m, k) != 0 => {}
+                    _ => ok = false,
+                }
+            }
+            if !ok {
+                // 避免留下“只注册成功一半”的状态
+                UnregisterHotKey(hwnd, HOTKEY_ID_UP);
+                UnregisterHotKey(hwnd, HOTKEY_ID_DOWN);
+            }
+            ok
         }
     }
     fn watchdog_tick(&mut self) {
@@ -516,12 +596,18 @@ impl Backend for Win32Backend {
         self.sink.submit(items, true);
     }
     fn shutdown(&mut self) {
-        let batch: Vec<(String, f64)> = self.monitors.iter()
-            .map(|m| (m.device_name.clone(), 1.0)).collect();
+        // monitors 可能因枚举失败而为空；targets 里仍留有曾调暗过的设备名，
+        // 取并集才能保证“退出/关机后屏幕不留暗档”。
+        let mut names: Vec<String> = self.monitors.iter()
+            .map(|m| m.device_name.clone()).collect();
+        for k in self.targets.keys() {
+            if !names.contains(k) { names.push(k.clone()); }
+        }
+        let batch: Vec<(String, f64)> = names.into_iter().map(|n| (n, 1.0)).collect();
         self.sink.submit(batch, true);
         // 等待 worker 把复位写完，避免进程退出时屏幕还留在暗的状态
         self.sink.stop();
-        self.set_magnification(1.0);
+        self.write_identity_magnification();
         unsafe {
             UnregisterHotKey(self.hotkey_hwnd, HOTKEY_ID_UP);
             UnregisterHotKey(self.hotkey_hwnd, HOTKEY_ID_DOWN);
@@ -530,36 +616,37 @@ impl Backend for Win32Backend {
         self.mag_ready = false;
     }
     fn force_reset(&mut self) {
-        let names: Vec<String> = self.monitors.iter().map(|m| m.device_name.clone()).collect();
+        // 必须通过 worker 复位：否则队列中残留的暗档任务会在复位后立刻把屏幕重新调暗。
+        let batch: Vec<(String, f64)> = self.monitors.iter()
+            .map(|m| (m.device_name.clone(), 1.0)).collect();
+        self.sink.clear();
+        self.sink.submit(batch, true);
+        self.sink.flush();
+        self.write_identity_magnification();
+    }
+    fn emergency_reset(&mut self) {
+        // 崩溃路径上不能碰 GammaSink::stop()（内含 join）：若 panic 来自 worker
+        // 自身，join 当前线程会死锁。这里只用当前线程尽力写一次 1.0。
         let mut ramp = RAMP::default();
-        for n in &names {
+        for i in 0..256 {
+            let v = ((i as f64 / 255.0) * 65535.0) as u16;
+            ramp.red[i] = v; ramp.green[i] = v; ramp.blue[i] = v;
+        }
+        let mut names: Vec<String> = self.monitors.iter().map(|m| m.device_name.clone()).collect();
+        for k in self.targets.keys() {
+            if !names.contains(k) { names.push(k.clone()); }
+        }
+        for n in names {
             unsafe {
-                let dcn = wide(n);
+                let dcn = wide(&n);
                 let dc = CreateDCW(std::ptr::null(), dcn.as_ptr(), std::ptr::null(), std::ptr::null());
                 if dc != NULL {
-                    for i in 0..256 {
-                        let v = ((i as f64 / 255.0) * 65535.0) as u16;
-                        ramp.red[i] = v; ramp.green[i] = v; ramp.blue[i] = v;
-                    }
                     SetDeviceGammaRamp(dc, &ramp);
                     DeleteDC(dc);
                 }
             }
         }
-        unsafe {
-            if self.mag_ready {
-                if let Some(set) = self.mag.set_effect {
-                    let mut e = MAGCOLOREFFECT::default();
-                    e.transform = [1.0, 0.0, 0.0, 0.0, 0.0,
-                                   0.0, 1.0, 0.0, 0.0, 0.0,
-                                   0.0, 0.0, 1.0, 0.0, 0.0,
-                                   0.0, 0.0, 0.0, 1.0, 0.0,
-                                   0.0, 0.0, 0.0, 0.0, 1.0];
-                    set(&e);
-                }
-            }
-        }
-        self.current_mag_factor = 1.0;
+        self.write_identity_magnification();
     }
     fn is_demo(&self) -> bool { false }
 }
@@ -587,10 +674,11 @@ impl Backend for StubBackend {
     fn apply_brightness(&mut self, logical: f64, _g: f64, _i: bool) { self.last_brightness = logical; }
     fn refresh_monitors(&mut self) -> Vec<MonitorInfo> { self.monitors.clone() }
     fn resync_displays(&mut self) { self.last_brightness = 1.0; }
-    fn register_hotkeys(&mut self, _h: HWND, _e: bool, _i: &str, _d: &str) {}
+    fn register_hotkeys(&mut self, _h: HWND, _e: bool, _i: &str, _d: &str) -> bool { true }
     fn watchdog_tick(&mut self) {}
     fn shutdown(&mut self) {}
     fn force_reset(&mut self) { self.last_brightness = 1.0; }
+    fn emergency_reset(&mut self) {}
     fn is_demo(&self) -> bool { true }
 }
 
