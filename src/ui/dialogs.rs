@@ -486,7 +486,7 @@ pub fn layout_info(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let mut name = mk(2, 0, 152, w, 32, Kind::BoldLabel("ProperDim".into(), 24, c::WHITE));
     name.tag = "center".into();
     ctx.ui.widgets.push(name);
-    let mut ver = mk(3, 0, 186, w, 18, Kind::Label("版本 1.4.6".into(), 12, c::DIM));
+    let mut ver = mk(3, 0, 186, w, 18, Kind::Label("版本 1.5.0".into(), 12, c::DIM));
     ver.tag = "center".into();
     ctx.ui.widgets.push(ver);
 

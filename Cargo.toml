@@ -1,6 +1,6 @@
 [package]
 name = "properdim-rust"
-version = "1.4.6"
+version = "1.5.0"
 edition = "2021"
 authors = ["Kevin Stanislawski (original C#)", "s13mjl (Rust port)"]
 description = "Rust + pure Win32/GDI port of ProperDim — a Windows screen dimmer"
