@@ -21,3 +21,6 @@ preview/_*.png
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# ---- 本地发布产物 ----
+dist/
