@@ -567,40 +567,49 @@ pub fn init_schedule_state() {
     if dirty { config::save(&a.settings); }
 }
 
-/// 1:1 对应 `MainWindow.EvaluateMissedSchedules()`：回溯 7 天、逐条比对 LastTriggered。
-pub fn evaluate_missed_schedules(animate: bool) {
-    let st = local_now();
+/// 从 `schedules` 里挑出「最近一次应触发但还没触发」的日程下标
+/// （对应 `MainWindow.EvaluateMissedSchedules()` 的回溯 7 天 + LastTriggered 判定）。
+/// 纯函数，便于覆盖跨天 / LastTriggered 边界。
+fn pick_missed_schedule(schedules: &mut [DimSchedule], st: &SYSTEMTIME) -> Option<usize> {
     let now_day = days_from_civil(st.wYear as i32, st.wMonth as u32, st.wDay as u32);
     let now_m = now_day * 1440 + (st.wHour as i64) * 60 + st.wMinute as i64;
-    let mut a = app();
-    if !a.settings.schedule_toggle || a.settings.saved_schedules.is_empty() {
-        let v = a.settings.last_opacity;
-        apply_brightness(v, animate, false, 1500, false);
-        return;
-    }
     let dow = st.wDayOfWeek as usize;
     let mut most_recent_target: i64 = i64::MIN;
     let mut most_recent_missed: Option<usize> = None;
-    for i in 0..a.settings.saved_schedules.len() {
-        let s = &mut a.settings.saved_schedules[i];
+    for i in 0..schedules.len() {
+        let s = &mut schedules[i];
         // 自修复：防止新建 schedule 无限向后看
-        if iso_minutes(&s.last_triggered) == i64::MIN { s.last_triggered = now_iso(&st); }
+        if iso_minutes(&s.last_triggered) == i64::MIN { s.last_triggered = now_iso(st); }
         if s.days.is_empty() { continue; }
         for back in 0..7i32 {
             let d = ((dow as i32 - back).rem_euclid(7)) as usize;
             if s.days.contains(DimSchedule::full_days()[d]) || s.days.contains(DimSchedule::short_days()[d]) {
                 let target_m = (now_day - back as i64) * 1440
                     + (s.time.0 as i64) * 60 + s.time.1 as i64;
-                if target_m <= now_m && target_m > most_recent_target {
-                    most_recent_target = target_m;
-                    most_recent_missed = if iso_minutes(&s.last_triggered) < target_m { Some(i) } else { None };
+                // 今天还没到点就继续往前找（例如 00:10 时，昨晚 23:50 的日程还没判定）
+                if target_m <= now_m {
+                    if target_m > most_recent_target {
+                        most_recent_target = target_m;
+                        most_recent_missed = if iso_minutes(&s.last_triggered) < target_m { Some(i) } else { None };
+                    }
+                    break;
                 }
-                break;
             }
         }
     }
+    most_recent_missed
+}
+
+pub fn evaluate_missed_schedules(animate: bool) {
+    let st = local_now();
     let mut a = app();
-    if let Some(i) = most_recent_missed {
+    if !a.settings.schedule_toggle || a.settings.saved_schedules.is_empty() {
+        let v = a.settings.last_opacity;
+        apply_brightness(v, animate, false, 1500, false);
+        return;
+    }
+    let missed = pick_missed_schedule(&mut a.settings.saved_schedules, &st);
+    if let Some(i) = missed {
         let v = a.settings.saved_schedules[i].brightness;
         a.settings.saved_schedules[i].last_triggered = now_iso(&st);
         a.settings.last_opacity = v;
@@ -1064,5 +1073,71 @@ mod tests {
         assert_eq!(iso_minutes("0001-01-01T00:00:00"), i64::MIN);
         assert_eq!(iso_minutes("1970-01-01T00:00:00"), 0);
         assert_eq!(iso_minutes("1970-01-02T01:02:00"), 1502);
+    }
+
+    fn st_at(y: u16, mo: u16, d: u16, h: u16, mi: u16) -> SYSTEMTIME {
+        let days = days_from_civil(y as i32, mo as u32, d as u32);
+        // 1970-01-01 是周四（Sunday = 0 → 4）
+        let dow = (days + 4).rem_euclid(7) as u16;
+        SYSTEMTIME { wYear: y, wMonth: mo, wDayOfWeek: dow, wDay: d,
+            wHour: h, wMinute: mi, wSecond: 0, wMilliseconds: 0 }
+    }
+    fn sched(h: u32, m: u32, days: &str, last: &str) -> DimSchedule {
+        DimSchedule { time: (h, m), brightness: 0.5, days: days.into(), last_triggered: last.into() }
+    }
+
+    #[test]
+    fn missed_schedule_last_triggered_boundary() {
+        let now = st_at(2026, 12, 24, 8, 0); // 周四 08:00
+        // 今天 07:30 已经触发过 → 不该再触发
+        let mut a = vec![sched(7, 30, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-24T07:30:00")];
+        assert_eq!(pick_missed_schedule(&mut a, &now), None);
+        // LastTriggered 比目标早 1 分钟 → 视为错过
+        let mut b = vec![sched(7, 30, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-24T07:29:00")];
+        assert_eq!(pick_missed_schedule(&mut b, &now), Some(0));
+        // 昨天 07:30 之后没触发过 → 今天 07:30 错过
+        let mut c = vec![sched(7, 30, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-23T07:30:00")];
+        assert_eq!(pick_missed_schedule(&mut c, &now), Some(0));
+    }
+
+    #[test]
+    fn missed_schedule_cross_day_lookback() {
+        // 周四 00:10：每天 23:50 的日程，最近一次目标是昨天（周三）23:50
+        let now = st_at(2026, 12, 24, 0, 10);
+        let mut done = vec![sched(23, 50, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-23T23:50:00")];
+        assert_eq!(pick_missed_schedule(&mut done, &now), None);
+        let mut missed = vec![sched(23, 50, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-22T23:50:00")];
+        assert_eq!(pick_missed_schedule(&mut missed, &now), Some(0));
+    }
+
+    #[test]
+    fn missed_schedule_weekday_and_most_recent_selection() {
+        // 周四 08:00：只在周一 07:30 触发的日程
+        let now = st_at(2026, 12, 24, 8, 0);
+        let mut a = vec![sched(7, 30, "Mo", "2026-12-21T07:30:00")]; // 本周一已触发
+        assert_eq!(pick_missed_schedule(&mut a, &now), None);
+        let mut b = vec![sched(7, 30, "Mo", "2026-12-14T07:30:00")]; // 上周一之后漏了本周一
+        assert_eq!(pick_missed_schedule(&mut b, &now), Some(0));
+
+        // 两条日程：取「最近一次应触发」的那条；它没漏时不会回头应用更早的日程
+        let mut c = vec![
+            sched(7, 0, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-23T07:00:00"),
+            sched(7, 30, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-23T07:30:00"),
+        ];
+        assert_eq!(pick_missed_schedule(&mut c, &now), Some(1));
+        let mut d = vec![
+            sched(7, 0, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-23T07:00:00"),
+            sched(7, 30, "Mo, Tu, We, Th, Fr, Sa, Su", "2026-12-24T07:30:00"),
+        ];
+        assert_eq!(pick_missed_schedule(&mut d, &now), None);
+    }
+
+    #[test]
+    fn missed_schedule_repairs_minvalue_last_triggered() {
+        // 新建日程的 LastTriggered 若为 MinValue，自修复为当前时间，不再算错过
+        let now = st_at(2026, 12, 24, 8, 0);
+        let mut a = vec![sched(7, 30, "Mo, Tu, We, Th, Fr, Sa, Su", "0001-01-01T00:00:00")];
+        assert_eq!(pick_missed_schedule(&mut a, &now), None);
+        assert_eq!(a[0].last_triggered, "2026-12-24T08:00:00");
     }
 }

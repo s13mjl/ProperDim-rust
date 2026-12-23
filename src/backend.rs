@@ -476,27 +476,33 @@ fn friendly_name(device: &str, adapter: &str) -> String {
     "Display".into()
 }
 
-/// 对应 WPF `Key` 枚举里非字母数字的键名 → 虚拟键码（`KeyInterop.VirtualKeyFromKey` 的等价表）。
-const NAMED_KEYS: &[(&str, u32)] = &[
-    ("backspace", 0x08), ("tab", 0x09), ("clear", 0x0C), ("enter", 0x0D),
-    ("pause", 0x13), ("capital", 0x14), ("capslock", 0x14), ("escape", 0x1B),
-    ("space", 0x20), ("pageup", 0x21), ("pagedown", 0x22), ("end", 0x23),
-    ("home", 0x24), ("left", 0x25), ("up", 0x26), ("right", 0x27), ("down", 0x28),
-    ("select", 0x29), ("print", 0x2A), ("execute", 0x2B), ("printscreen", 0x2C),
-    ("snapshot", 0x2C), ("insert", 0x2D), ("delete", 0x2E), ("help", 0x2F),
-    ("apps", 0x5D), ("sleep", 0x5F),
-    ("multiply", 0x6A), ("add", 0x6B), ("separator", 0x6C), ("subtract", 0x6D),
-    ("decimal", 0x6E), ("divide", 0x6F),
-    ("numlock", 0x90), ("scroll", 0x91),
-    ("browserback", 0xA6), ("browserforward", 0xA7), ("browserrefresh", 0xA8),
-    ("browserstop", 0xA9), ("browsersearch", 0xAA), ("browserfavorites", 0xAB),
-    ("browserhome", 0xAC), ("volumemute", 0xAD), ("volumedown", 0xAE), ("volumeup", 0xAF),
-    ("medianexttrack", 0xB0), ("mediaprevioustrack", 0xB1), ("mediastop", 0xB2),
-    ("mediaplaypause", 0xB3),
-    ("oem1", 0xBA), ("oemplus", 0xBB), ("oemcomma", 0xBC), ("oemminus", 0xBD),
-    ("oemperiod", 0xBE), ("oem2", 0xBF), ("oem3", 0xC0), ("oem4", 0xDB),
-    ("oem5", 0xDC), ("oem6", 0xDD), ("oem7", 0xDE), ("oem8", 0xDF), ("oem102", 0xE2),
+/// 虚拟键码 ↔ 原版 WPF `Key.ToString()` 名称（唯一的键名表）。
+///
+/// 录制端 `panels::wpf_key_name` 与解析端 `parse_hotkey` 都从这一张表派生：
+/// 以后再增删按键只需改这里，不会再出现「录得进、注册不了」的两表不一致。
+pub const KEY_NAMES: &[(u32, &str)] = &[
+    (0x08, "Backspace"), (0x09, "Tab"), (0x0C, "Clear"), (0x0D, "Enter"),
+    (0x13, "Pause"), (0x14, "Capital"), (0x1B, "Escape"), (0x20, "Space"),
+    (0x21, "PageUp"), (0x22, "PageDown"), (0x23, "End"), (0x24, "Home"),
+    (0x25, "Left"), (0x26, "Up"), (0x27, "Right"), (0x28, "Down"),
+    (0x29, "Select"), (0x2A, "Print"), (0x2B, "Execute"), (0x2C, "PrintScreen"),
+    (0x2D, "Insert"), (0x2E, "Delete"), (0x2F, "Help"), (0x5D, "Apps"),
+    (0x5F, "Sleep"), (0x6A, "Multiply"), (0x6B, "Add"), (0x6C, "Separator"),
+    (0x6D, "Subtract"), (0x6E, "Decimal"), (0x6F, "Divide"), (0x90, "NumLock"),
+    (0x91, "Scroll"), (0xA6, "BrowserBack"), (0xA7, "BrowserForward"),
+    (0xA8, "BrowserRefresh"), (0xA9, "BrowserStop"), (0xAA, "BrowserSearch"),
+    (0xAB, "BrowserFavorites"), (0xAC, "BrowserHome"), (0xAD, "VolumeMute"),
+    (0xAE, "VolumeDown"), (0xAF, "VolumeUp"), (0xB0, "MediaNextTrack"),
+    (0xB1, "MediaPreviousTrack"), (0xB2, "MediaStop"), (0xB3, "MediaPlayPause"),
+    (0xBA, "Oem1"), (0xBB, "OemPlus"), (0xBC, "OemComma"), (0xBD, "OemMinus"),
+    (0xBE, "OemPeriod"), (0xBF, "Oem2"), (0xC0, "Oem3"), (0xDB, "Oem4"),
+    (0xDC, "Oem5"), (0xDD, "Oem6"), (0xDE, "Oem7"), (0xDF, "Oem8"), (0xE2, "Oem102"),
 ];
+
+/// 虚拟键码 → 规范键名（录制端用）。
+pub fn key_name_for_vk(vk: u32) -> Option<&'static str> {
+    KEY_NAMES.iter().find(|(v, _)| *v == vk).map(|(_, n)| *n)
+}
 
 /// 对应 C# 的 `"Ctrl + Alt + Up"` 热键字符串解析。
 fn parse_hotkey(s: &str, id: i32) -> Option<(u32, u32)> {
@@ -511,24 +517,23 @@ fn parse_hotkey(s: &str, id: i32) -> Option<(u32, u32)> {
             "" => {}
             k => {
                 key = match k {
-                    "up" => 0x26, "down" => 0x28, "left" => 0x25, "right" => 0x27,
-                    "space" => 0x20, "enter" => 0x0D, "tab" => 0x09, "escape" | "esc" => 0x1B,
-                    "home" => 0x24, "end" => 0x23, "pageup" => 0x21, "pagedown" => 0x22,
-            "insert" => 0x2D, "delete" => 0x2E, "backspace" => 0x08,
-            "return" => 0x0D, "clear" => 0x0C, "pause" => 0x13,
-            "numlock" => 0x90, "scroll" => 0x91, "printscreen" => 0x2C,
-            "lwin" | "rwin" | "apps" => 0,
-            x if x.len() == 1 && x.as_bytes()[0].is_ascii_alphabetic() => x.as_bytes()[0].to_ascii_uppercase() as u32,
-            x if x.len() == 1 && x.as_bytes()[0].is_ascii_digit() => x.as_bytes()[0] as u32,
-            x if x.len() == 2 && (x.as_bytes()[0] == b'd' || x.as_bytes()[0] == b'D')
-                && x.as_bytes()[1].is_ascii_digit() => x.as_bytes()[1] as u32,
-            x if x.starts_with("numpad") && x.len() > 6 => {
-                match x[6..].parse::<u32>() { Ok(n) if n <= 9 => 0x60 + n, _ => 0 }
-            }
+                    // 纯修饰键不能当主键（与录制端忽略修饰键一致）
+                    "lwin" | "rwin" => 0,
+                    // 旧配置里可能出现的别名
+                    "return" => 0x0D, "esc" => 0x1B, "capslock" => 0x14, "snapshot" => 0x2C,
+                    x if x.len() == 1 && x.as_bytes()[0].is_ascii_alphabetic() => x.as_bytes()[0].to_ascii_uppercase() as u32,
+                    x if x.len() == 1 && x.as_bytes()[0].is_ascii_digit() => x.as_bytes()[0] as u32,
+                    x if x.len() == 2 && (x.as_bytes()[0] == b'd' || x.as_bytes()[0] == b'D')
+                        && x.as_bytes()[1].is_ascii_digit() => x.as_bytes()[1] as u32,
+                    x if x.starts_with("numpad") && x.len() > 6 => {
+                        match x[6..].parse::<u32>() { Ok(n) if n <= 9 => 0x60 + n, _ => 0 }
+                    }
                     x if x.starts_with('f') && x.len() > 1 => {
                         match x[1..].parse::<u32>() { Ok(n) if (1..=24).contains(&n) => 0x6F + n, _ => 0 }
                     }
-                    x => NAMED_KEYS.iter().find(|(n, _)| *n == x).map(|(_, vk)| *vk).unwrap_or(0),
+                    x => KEY_NAMES.iter()
+                        .find(|(_, n)| n.eq_ignore_ascii_case(x))
+                        .map(|(vk, _)| *vk).unwrap_or(0),
                 };
                 let _ = id;
             }
@@ -717,5 +722,33 @@ mod tests {
     fn virtual_keywords_present() {
         assert!(VIRTUAL_KEYWORDS.contains(&"spacedesk"));
         assert!(VIRTUAL_KEYWORDS.contains(&"iddsample"));
+    }
+
+    /// 录制端（wpf_key_name）→ 解析端（parse_hotkey）对每个可录制键做穷举往返：
+    /// 任何一张表改漏，这里都会立刻指出是哪个 VK。
+    #[test]
+    fn hotkey_roundtrip_covers_every_recordable_key() {
+        let mut tested = 0;
+        for vk in 0x01u32..=0xFE {
+            let name = crate::ui::panels::wpf_key_name(vk, "");
+            if name.is_empty() { continue; }
+            tested += 1;
+            assert_eq!(parse_hotkey(&format!("Ctrl + {}", name), 1), Some((MOD_CONTROL, vk)),
+                "vk={:#04X} name={}", vk, name);
+            assert_eq!(parse_hotkey(&name, 1), Some((0, vk)),
+                "vk={:#04X} name={}", vk, name);
+        }
+        assert_eq!(tested, 130, "可录制键数量变了：检查 KEY_NAMES / wpf_key_name 是否同步");
+    }
+
+    #[test]
+    fn apps_key_is_recordable_and_parseable() {
+        // 曾经 "apps" 被提前判成无主键（=> 0），导致录得进、注册不了
+        assert_eq!(crate::ui::panels::wpf_key_name(0x5D, ""), "Apps");
+        assert_eq!(parse_hotkey("Ctrl + Apps", 1), Some((MOD_CONTROL, 0x5D)));
+        assert_eq!(parse_hotkey("Apps", 1), Some((0, 0x5D)));
+        // 纯修饰键仍然拒绝
+        assert_eq!(parse_hotkey("LWin", 1), None);
+        assert_eq!(parse_hotkey("Ctrl + Alt", 1), None);
     }
 }

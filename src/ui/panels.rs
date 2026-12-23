@@ -374,37 +374,10 @@ pub fn record_hotkey(ctx: &mut WindowCtx, id: u32, vk: u32, lparam: LPARAM) {
     unsafe { InvalidateRect(a.hwnd_panel, std::ptr::null(), FALSE); }
 }
 
-/// 把虚拟键映射成原版 WPF `Key.ToString()` 的字符串（parse_hotkey 认识的形式）。
-fn wpf_key_name(vk: u32, _raw: &str) -> String {
-    // 与 backend::NAMED_KEYS 一一对应，保证录制出来的字符串能被重新解析成同一个 VK
-    let named = match vk {
-        0x08 => Some("Backspace"), 0x09 => Some("Tab"), 0x0C => Some("Clear"),
-        0x0D => Some("Enter"), 0x13 => Some("Pause"), 0x14 => Some("Capital"),
-        0x1B => Some("Escape"), 0x20 => Some("Space"),
-        0x21 => Some("PageUp"), 0x22 => Some("PageDown"), 0x23 => Some("End"),
-        0x24 => Some("Home"), 0x25 => Some("Left"), 0x26 => Some("Up"),
-        0x27 => Some("Right"), 0x28 => Some("Down"),
-        0x29 => Some("Select"), 0x2A => Some("Print"), 0x2B => Some("Execute"),
-        0x2C => Some("PrintScreen"), 0x2D => Some("Insert"), 0x2E => Some("Delete"),
-        0x2F => Some("Help"), 0x5D => Some("Apps"), 0x5F => Some("Sleep"),
-        0x6A => Some("Multiply"), 0x6B => Some("Add"), 0x6C => Some("Separator"),
-        0x6D => Some("Subtract"), 0x6E => Some("Decimal"), 0x6F => Some("Divide"),
-        0x90 => Some("NumLock"), 0x91 => Some("Scroll"),
-        0xA6 => Some("BrowserBack"), 0xA7 => Some("BrowserForward"),
-        0xA8 => Some("BrowserRefresh"), 0xA9 => Some("BrowserStop"),
-        0xAA => Some("BrowserSearch"), 0xAB => Some("BrowserFavorites"),
-        0xAC => Some("BrowserHome"), 0xAD => Some("VolumeMute"),
-        0xAE => Some("VolumeDown"), 0xAF => Some("VolumeUp"),
-        0xB0 => Some("MediaNextTrack"), 0xB1 => Some("MediaPreviousTrack"),
-        0xB2 => Some("MediaStop"), 0xB3 => Some("MediaPlayPause"),
-        0xBA => Some("Oem1"), 0xBB => Some("OemPlus"), 0xBC => Some("OemComma"),
-        0xBD => Some("OemMinus"), 0xBE => Some("OemPeriod"), 0xBF => Some("Oem2"),
-        0xC0 => Some("Oem3"), 0xDB => Some("Oem4"), 0xDC => Some("Oem5"),
-        0xDD => Some("Oem6"), 0xDE => Some("Oem7"), 0xDF => Some("Oem8"),
-        0xE2 => Some("Oem102"),
-        _ => None,
-    };
-    if let Some(n) = named { return n.to_string(); }
+/// 把虚拟键码映射成原版 WPF `Key.ToString()` 的字符串（parse_hotkey 认识的形式）。
+/// 具名键直接查 `backend::KEY_NAMES`（录制与解析共用同一张表）。
+pub(crate) fn wpf_key_name(vk: u32, _raw: &str) -> String {
+    if let Some(n) = crate::backend::key_name_for_vk(vk) { return n.to_string(); }
     match vk {
         0x70..=0x87 => format!("F{}", vk - 0x6F),
         0x41..=0x5A => ((vk as u8) as char).to_string(),

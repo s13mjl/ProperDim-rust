@@ -209,15 +209,12 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     }
     // 对应 ValidateTime：时段冲突时把 Add 按钮改为提示文案并禁用（不是弹窗）
     let actual_hour = if is24 { hour } else if pm { (hour % 12) + 12 } else { hour % 12 };
-    let cur_days: Vec<&str> = UI_SHORT.iter().enumerate()
-        .filter(|(k, _)| days[*k]).map(|(_, d)| *d).collect();
-    let conflict = app::app().settings.saved_schedules.iter().enumerate().any(|(i, sc)| {
-        if sc.time != (actual_hour, minute) || Some(i) == app::app().edit_schedule_index { return false; }
-        // 上游：时间相同且「星期集合有交集」才算冲突
-        let parts: Vec<&str> = sc.days.split(|c| c == ',' || c == ' ')
-            .filter(|s| !s.is_empty()).collect();
-        parts.iter().any(|p| cur_days.contains(p))
-    });
+    let cur_days = UI_SHORT.iter().enumerate()
+        .filter(|(k, _)| days[*k]).map(|(_, d)| *d).collect::<Vec<_>>().join(",");
+    let conflict = {
+        let a = app::app();
+        config::schedule_conflicts(&a.settings.saved_schedules, (actual_hour, minute), &cur_days, a.edit_schedule_index)
+    };
     let label = if conflict { l.slot_conflict.to_string() }
         else if editing { l.update_event.into() } else { l.add_event.into() };
     let bw = if conflict { 200 } else { 130 };
@@ -343,12 +340,7 @@ fn add_schedule(_ctx: &mut WindowCtx, hwnd: HWND) {
     }
     let mut a = app::app();
     // 对应 ValidateTime：时间相同且星期集合有交集才算冲突
-    let duplicate = a.settings.saved_schedules.iter().enumerate().any(|(i, sc)| {
-        if sc.time != time || Some(i) == a.edit_schedule_index { return false; }
-        let parts: Vec<&str> = sc.days.split(|c| c == ',' || c == ' ')
-            .filter(|x| !x.is_empty()).collect();
-        parts.iter().any(|p| day_str.split(", ").any(|d| d == *p))
-    });
+    let duplicate = config::schedule_conflicts(&a.settings.saved_schedules, time, &day_str, a.edit_schedule_index);
     // 上游通过 ValidateTime 禁用 Add 按钮；这里保留一道静默防线
     if duplicate { return; }
     let mut st = SYSTEMTIME::default();

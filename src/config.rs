@@ -401,15 +401,18 @@ fn write_atomic(p: &Path, text: &str) -> std::io::Result<()> {
 }
 
 pub fn load() -> AppSettings {
-    let p = settings_path();
-    if let Some(j) = fs::read_to_string(&p).ok().and_then(|s| parse_json(&s).ok()) {
+    load_from(&settings_path())
+}
+
+fn load_from(p: &Path) -> AppSettings {
+    if let Some(j) = fs::read_to_string(p).ok().and_then(|s| parse_json(&s).ok()) {
         return AppSettings::from_json(&j);
     }
     // 主文件写坏了：回退到上一份完好备份，并顺手修复主文件。
-    let bak = backup_path(&p);
+    let bak = backup_path(p);
     if let Some(j) = fs::read_to_string(&bak).ok().and_then(|s| parse_json(&s).ok()) {
         let s = AppSettings::from_json(&j);
-        let _ = write_atomic(&p, &s.to_json());
+        let _ = write_atomic(p, &s.to_json());
         return s;
     }
     // 两处都损坏才回默认值；此时不再覆盖文件，留给用户/后续 save 决策。
@@ -417,15 +420,48 @@ pub fn load() -> AppSettings {
 }
 
 pub fn save(s: &AppSettings) {
-    let p = settings_path();
+    save_to(&settings_path(), s);
+}
+
+fn save_to(p: &Path, s: &AppSettings) {
     if let Some(d) = p.parent() { let _ = fs::create_dir_all(d); }
     let text = s.to_json();
     // 保留上一份完好配置；主文件哪怕写坏，下次启动也能从备份恢复亮度/日程。
-    if p.exists() { let _ = fs::copy(&p, backup_path(&p)); }
-    if write_atomic(&p, &text).is_err() {
+    if p.exists() { let _ = fs::copy(p, backup_path(p)); }
+    if write_atomic(p, &text).is_err() {
         // 原子替换失败（例如目标被占用）时退回直接写，至少不丢本次变更。
-        let _ = fs::write(&p, &text);
+        let _ = fs::write(p, &text);
     }
+}
+
+/// 星期别名（"M" / "Monday" / "Mo"）→ 规范短名。
+fn canonical_day(p: &str) -> Option<&'static str> {
+    match p {
+        "Mo" | "M" | "Monday" => Some("Mo"),
+        "Tu" | "T" | "Tuesday" => Some("Tu"),
+        "We" | "W" | "Wednesday" => Some("We"),
+        "Th" | "Thursday" => Some("Th"),
+        "Fr" | "F" | "Friday" => Some("Fr"),
+        "Sa" | "S" | "Saturday" => Some("Sa"),
+        "Su" | "Sunday" => Some("Su"),
+        _ => None,
+    }
+}
+
+/// 两组星期字符串是否有交集（兼容 "Mo,Tu" / "Mo, Tu" / 别名）。
+pub fn days_overlap(a: &str, b: &str) -> bool {
+    let set = |s: &str| -> Vec<&'static str> {
+        s.split(|c| c == ',' || c == ' ').filter_map(canonical_day).collect()
+    };
+    let (sa, sb) = (set(a), set(b));
+    sa.iter().any(|d| sb.contains(d))
+}
+
+/// 对应 ValidateTime：时间相同且星期集合有交集才算冲突；`skip` 是正在编辑的那一条。
+pub fn schedule_conflicts(list: &[DimSchedule], time: (u32, u32), days: &str, skip: Option<usize>) -> bool {
+    list.iter().enumerate().any(|(i, sc)| {
+        skip != Some(i) && sc.time == time && days_overlap(&sc.days, days)
+    })
 }
 
 #[cfg(test)]
@@ -455,6 +491,111 @@ mod tests {
         let none = DimSchedule { days: String::new(), ..sc.clone() };
         assert_eq!(none.display_days(), crate::i18n::L.format_days(""));
     }
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("properdim_test_{}_{}", std::process::id(), tag));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn corrupt_main_config_falls_back_to_bak_and_repairs() {
+        let dir = temp_dir("bak_fallback");
+        let p = dir.join("settings.json");
+        let mut good = AppSettings::default();
+        good.last_opacity = 0.42;
+        good.global_minimum = 0.20;
+        write_atomic(&p, &good.to_json()).unwrap();
+        fs::copy(&p, backup_path(&p)).unwrap();
+        fs::write(&p, "{broken").unwrap();
+
+        let loaded = load_from(&p);
+        assert!((loaded.last_opacity - 0.42).abs() < 1e-9);
+        assert!((loaded.global_minimum - 0.20).abs() < 1e-9);
+        // 主文件已用备份内容修复
+        let repaired = fs::read_to_string(&p).unwrap();
+        assert!(parse_json(&repaired).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn both_configs_corrupt_returns_default_without_overwriting() {
+        let dir = temp_dir("both_bad");
+        let p = dir.join("settings.json");
+        fs::write(&p, "{broken").unwrap();
+        fs::write(backup_path(&p), "also broken").unwrap();
+        let loaded = load_from(&p);
+        assert!((loaded.last_opacity - 1.0).abs() < 1e-9);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{broken");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_keeps_previous_good_config_as_bak() {
+        let dir = temp_dir("save_bak");
+        let p = dir.join("settings.json");
+        let mut s = AppSettings::default();
+        s.last_opacity = 0.51;
+        save_to(&p, &s);
+        s.last_opacity = 0.77;
+        save_to(&p, &s);
+        let bak = parse_json(&fs::read_to_string(backup_path(&p)).unwrap()).unwrap();
+        assert!((AppSettings::from_json(&bak).last_opacity - 0.51).abs() < 1e-9);
+        let main = parse_json(&fs::read_to_string(&p).unwrap()).unwrap();
+        assert!((AppSettings::from_json(&main).last_opacity - 0.77).abs() < 1e-9);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_nan_and_infinity_values() {
+        let raw = r#"{"LastOpacity":"NaN","GlobalMinimum":"inf","ControlPanelWidth":"-inf"}"#;
+        let s = AppSettings::from_json(&parse_json(raw).unwrap());
+        assert_eq!(s.last_opacity, 1.0);
+        assert!((s.global_minimum - 0.30).abs() < 1e-9);
+        assert_eq!(s.control_panel_width, 350.0);
+        assert!(J::Num(f64::NAN).as_f64().is_none());
+        assert!(J::Num(f64::INFINITY).as_f64().is_none());
+    }
+
+    #[test]
+    fn json_rejects_trailing_garbage_and_bad_literals() {
+        assert!(parse_json("trueX").is_err());
+        assert!(parse_json("123 456").is_err());
+        assert!(parse_json("{\"a\":1}trailing").is_err());
+        assert!(parse_json("tru").is_err());
+        assert!(parse_json("nullable").is_err());
+        assert!(parse_json("\"unterminated").is_err());
+    }
+
+    #[test]
+    fn json_parses_utf16_surrogate_pairs() {
+        let j = parse_json(r#""\uD83D\uDE00""#).unwrap();
+        assert_eq!(j.as_str(), Some("😀"));
+        // 孤立高代理丢弃，不生成非法字符
+        let lone = parse_json(r#""\uD83D""#).unwrap();
+        assert_eq!(lone.as_str(), Some(""));
+        // 普通 BMP 转义
+        let bmp = parse_json(r#""\u4E2D\u6587""#).unwrap();
+        assert_eq!(bmp.as_str(), Some("中文"));
+    }
+
+    #[test]
+    fn schedule_conflict_requires_same_time_and_overlapping_days() {
+        let s = |time, days: &str| DimSchedule {
+            time, brightness: 0.5, days: days.into(),
+            last_triggered: "0001-01-01T00:00:00".into(),
+        };
+        let list = vec![s((7, 30), "Mo, Tu")];
+        assert!(schedule_conflicts(&list, (7, 30), "Tu,We", None));
+        assert!(schedule_conflicts(&list, (7, 30), "Tuesday", None));
+        assert!(!schedule_conflicts(&list, (7, 30), "We,Th", None));
+        assert!(!schedule_conflicts(&list, (7, 31), "Mo", None));
+        // 编辑自身不算冲突
+        assert!(!schedule_conflicts(&list, (7, 30), "Mo", Some(0)));
+        // 空星期（每天）不与任何具体星期冲突（与上游一致：空集合无交集）
+        assert!(!schedule_conflicts(&list, (7, 30), "", None));
+    }
+
     #[test]
     fn reads_original_csharp_json() {
         let raw = r#"{"ShowOnStartup":false,"GlobalMinimum":0.15,"SavedSchedules":[{"Time":"07:03:00","Brightness":0.4,"Days":"Mo,We","LastTriggered":"2026-11-01T07:03:00"}],"LastOpacity":0.66}"#;
