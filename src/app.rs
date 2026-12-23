@@ -301,7 +301,8 @@ pub fn show_control_panel() {
     unsafe {
         let mut r = RECT::default();
         GetWindowRect(h, &mut r);
-        let (sx, sy) = (ui::s(350), ui::s(200));
+        let sc = (ui::get_ctx(h) as *const ui::WindowCtx).as_ref().map(|c| c.scale).unwrap_or_else(|| a.scale);
+        let (sx, sy) = (ui::s_at(350, sc), ui::s_at(200, sc));
         if r.right - r.left < sx / 2 || r.bottom - r.top < sy / 2 {
             let (vx, vy, sw, sh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
                 GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));

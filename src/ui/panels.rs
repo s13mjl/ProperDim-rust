@@ -86,11 +86,11 @@ pub fn create_control_panel(_instance: HINSTANCE) -> HWND {
     let mut ctx = WindowCtx::new(WindowKind::ControlPanel, "ProperDim", true);
     ctx.show_title = true;
     ctx.bg = c::BG;
-    ctx.min_w = s(350);
-    ctx.min_h = s(200);
+    ctx.min_w = 350;
+    ctx.min_h = 200;
     // 对应 ResizeThumb_DragDelta：最高 150%（525 宽）
-    ctx.max_w = s(525);
-    ctx.max_h = s(300);
+    ctx.max_w = 525;
+    ctx.max_h = 300;
     ctx.resizable = true;
     // 对应 WPF WindowStyle=None + ResizeMode=CanResize + ShowInTaskbar=true：
     // 需要任务栏按钮与最小化能力，因此不能是 TOOLWINDOW 弹窗
@@ -188,7 +188,7 @@ fn row_real_index(ctx: &WindowCtx, id: u32) -> Option<usize> {
 /// 对应 ListBox 的 ScrollIntoView：把选中行滚到可视区内。
 fn ensure_row_visible(hwnd: HWND, ctx: &mut WindowCtx, real: usize, order: &[usize]) {
     let Some(pos) = order.iter().position(|&i| i == real) else { return; };
-    let sc = app::app().scale;
+    let sc = ctx.scale;
     let mut cr = RECT::default();
     unsafe { GetClientRect(hwnd, &mut cr); }
     let lh = (cr.height() as f64 / sc).round() as i32;
@@ -216,15 +216,15 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
     ctx.ui.clear();
 
     // 标题栏右侧（对应 TitleBar 的 − / ✕）
-    ctx.ui.widgets.push(mk(ID_MINIMIZE, w - 66, 0, 32, 30, Kind::CloseButton("−".into())));
-    ctx.ui.widgets.push(mk(ID_CLOSE, w - 34, 0, 32, 30, Kind::CloseButton("✕".into())));
+    ctx.ui.widgets.push(mk(ctx, ID_MINIMIZE, w - 66, 0, 32, 30, Kind::CloseButton("−".into())));
+    ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 34, 0, 32, 30, Kind::CloseButton("✕".into())));
 
     // Tab 行（对应 MainTabs / TabItem Header）
     let tabs = [(l.tab_controls, ID_TAB_CONTROLS), (l.tab_schedule, ID_TAB_SCHEDULE),
                 (l.tab_hotkeys, ID_TAB_HOTKEYS), (l.tab_options, ID_TAB_OPTIONS)];
     let tw = (w - 10) / 4;
     for (i, (label, id)) in tabs.iter().enumerate() {
-        ctx.ui.widgets.push(mk(*id, 5 + i as i32 * tw, 31, tw - 2, 24,
+        ctx.ui.widgets.push(mk(ctx, *id, 5 + i as i32 * tw, 31, tw - 2, 24,
             Kind::Tab((*label).into(), tab == i as u32)));
     }
 
@@ -232,31 +232,31 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
         0 => {
             let pct = format!("{}%", (brightness * 100.0).round() as i32);
             let label_w = l.brightness_label_w;
-            ctx.ui.widgets.push(mk(ID_BRIGHTNESS_TEXT, (w - label_w - 46) / 2, 60, label_w, 20,
+            ctx.ui.widgets.push(mk(ctx, ID_BRIGHTNESS_TEXT, (w - label_w - 46) / 2, 60, label_w, 20,
                 Kind::Label(l.brightness_label.into(), 14, c::WHITE)));
-            ctx.ui.widgets.push(mk(ID_BRIGHTNESS_VALUE, (w - label_w - 46) / 2 + label_w, 60, 46, 20,
+            ctx.ui.widgets.push(mk(ctx, ID_BRIGHTNESS_VALUE, (w - label_w - 46) / 2 + label_w, 60, 46, 20,
                 Kind::Label(pct, 14, c::WHITE)));
-            ctx.ui.widgets.push(mk(ID_SLIDER, 20, 82, w - 40, 20,
+            ctx.ui.widgets.push(mk(ctx, ID_SLIDER, 20, 82, w - 40, 20,
                 Kind::Slider { min: 0.01, max: 1.0, value: brightness, vertical: false }));
             let quick = [("20%", 0.20), ("33%", 0.33), ("50%", 0.50),
                          ("66%", 0.66), ("75%", 0.75), ("100%", 1.00)];
             let bw = (w - 44) / 6;
             for (i, (label, _)) in quick.iter().enumerate() {
-                ctx.ui.widgets.push(mk(ID_QUICK_BASE + i as u32, 22 + i as i32 * bw, 106, bw - 4, 24,
+                ctx.ui.widgets.push(mk(ctx, ID_QUICK_BASE + i as u32, 22 + i as i32 * bw, 106, bw - 4, 24,
                     Kind::Button((*label).into())));
             }
-            ctx.ui.widgets.push(mk(ID_MIN_LINK, (w - 190) / 2, 136, 190, 18,
+            ctx.ui.widgets.push(mk(ctx, ID_MIN_LINK, (w - 190) / 2, 136, 190, 18,
                 Kind::Link(l.adjust_minimum.into(), c::MUTED)));
         }
         1 => {
             let enabled = st.schedule_toggle;
-            ctx.ui.widgets.push(mk(ID_SCHEDULE_CHECK, 10, 60, 170, 22,
+            ctx.ui.widgets.push(mk(ctx, ID_SCHEDULE_CHECK, 10, 60, 170, 22,
                 Kind::CheckBox(l.enable_schedule.into(), enabled)));
-            let mut add = mk(ID_ADD_SCHEDULE, w - 34, 60, 24, 24, Kind::Button("+".into()));
+            let mut add = mk(ctx, ID_ADD_SCHEDULE, w - 34, 60, 24, 24, Kind::Button("+".into()));
             add.enabled = enabled; // ToggleScheduleUI: 未启用时禁止交互
             ctx.ui.widgets.push(add);
             if st.saved_schedules.is_empty() {
-                let mut t = mk(ID_NO_SCHEDULES, 10, 90, w - 20, h - 100,
+                let mut t = mk(ctx, ID_NO_SCHEDULES, 10, 90, w - 20, h - 100,
                     Kind::Label(l.no_schedules.into(), 11, c::DIM));
                 t.tag = "center".into();
                 t.enabled = enabled;
@@ -274,7 +274,7 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
                     let y = 88 + vi as i32 * row_h;
                     let base = ID_ROW_BASE + vi as u32 * 10;
                     let tag = format!("row{}", si);
-                    let mut del = mk(base, 10, y, 18, 18, Kind::Button("✕".into()));
+                    let mut del = mk(ctx, base, 10, y, 18, 18, Kind::Button("✕".into()));
                     del.tag = tag.clone(); del.enabled = enabled;
                     ctx.ui.widgets.push(del);
                     for (sub, text, x, cw) in [
@@ -282,14 +282,14 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
                         (2, sc.display(), 96, 45),
                         (3, sc.display_days(), 145, w - 150),
                     ] {
-                        let mut item = mk(base + sub, x, y, cw, 18, Kind::Label(text, 11, c::LIGHT));
+                        let mut item = mk(ctx, base + sub, x, y, cw, 18, Kind::Label(text, 11, c::LIGHT));
                         item.tag = tag.clone(); item.enabled = enabled;
                         ctx.ui.widgets.push(item);
                     }
                 }
                 // 对应 ScheduleScrollBar_PreviewMouse*：可拖动的列表滚动条
                 if max_start > 0 {
-                    let mut sb = mk(ID_SCHEDULE_SCROLL, w - 14, 88, 10, h - 98,
+                    let mut sb = mk(ctx, ID_SCHEDULE_SCROLL, w - 14, 88, 10, h - 98,
                         Kind::Slider { min: 0.0, max: max_start as f64,
                             value: start as f64, vertical: true });
                     sb.enabled = enabled;
@@ -298,19 +298,19 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
             }
         }
         2 => {
-            ctx.ui.widgets.push(mk(ID_HOTKEY_CHECK, 10, 60, 170, 22,
+            ctx.ui.widgets.push(mk(ctx, ID_HOTKEY_CHECK, 10, 60, 170, 22,
                 Kind::CheckBox(l.enable_hotkeys.into(), st.hotkeys_enabled)));
-            ctx.ui.widgets.push(mk(100, 20, 88, 180, 18,
+            ctx.ui.widgets.push(mk(ctx, 100, 20, 88, 180, 18,
                 Kind::Label(l.increase_brightness.into(), 11, c::WHITE)));
-            ctx.ui.widgets.push(mk(ID_INC_TEXT, w - 140, 86, 130, 22,
+            ctx.ui.widgets.push(mk(ctx, ID_INC_TEXT, w - 140, 86, 130, 22,
                 Kind::TextBox(st.increase_hotkey.clone())));
             if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "hotkey".into(); }
-            ctx.ui.widgets.push(mk(101, 20, 116, 180, 18,
+            ctx.ui.widgets.push(mk(ctx, 101, 20, 116, 180, 18,
                 Kind::Label(l.decrease_brightness.into(), 11, c::WHITE)));
-            ctx.ui.widgets.push(mk(ID_DEC_TEXT, w - 140, 114, 130, 22,
+            ctx.ui.widgets.push(mk(ctx, ID_DEC_TEXT, w - 140, 114, 130, 22,
                 Kind::TextBox(st.decrease_hotkey.clone())));
             if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "hotkey".into(); }
-            ctx.ui.widgets.push(mk(102, 20, 142, w - 40, 18,
+            ctx.ui.widgets.push(mk(ctx, 102, 20, 142, w - 40, 18,
                 Kind::Label(l.hotkey_hint.into(), 11, c::MUTED)));
             if !st.hotkeys_enabled {
                 for id in [ID_INC_TEXT, ID_DEC_TEXT] { ctx.ui.set_enabled(id, false); }
@@ -324,20 +324,20 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
                 (ID_SWAP_CHECK, l.opt_swap_tray, st.swap_tray_icon_clicks),
             ];
             for (i, (id, label, checked)) in checks.iter().enumerate() {
-                ctx.ui.widgets.push(mk(*id, 34, 60 + i as i32 * 21, w - 40, 20,
+                ctx.ui.widgets.push(mk(ctx, *id, 34, 60 + i as i32 * 21, w - 40, 20,
                     Kind::CheckBox((*label).into(), *checked)));
             }
             let by = h - 32;
             let bw = 110;
-            ctx.ui.widgets.push(mk(ID_CLEAR, (w - bw * 2 - 20) / 2, by, bw, 24,
+            ctx.ui.widgets.push(mk(ctx, ID_CLEAR, (w - bw * 2 - 20) / 2, by, bw, 24,
                 Kind::RedButton(l.clear_schedule.into())));
-            ctx.ui.widgets.push(mk(ID_RESYNC, (w - bw * 2 - 20) / 2 + bw + 10, by, bw, 24,
+            ctx.ui.widgets.push(mk(ctx, ID_RESYNC, (w - bw * 2 - 20) / 2 + bw + 10, by, bw, 24,
                 Kind::RedButton(l.resync_displays.into())));
-            ctx.ui.widgets.push(mk(ID_INFO_LINK, w - 58, h - 54, 50, 16,
+            ctx.ui.widgets.push(mk(ctx, ID_INFO_LINK, w - 58, h - 54, 50, 16,
                 Kind::Link(l.info_link.into(), c::DIM)));
         }
     }
-    ctx.ui.widgets.push(mk(999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
 }
 
 /// 1:1 对应 `ControlPanel.HotkeyTextBox_PreviewKeyDown()`：录制组合键并立即重新注册。
@@ -590,18 +590,18 @@ pub fn layout_tray_menu(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
     let v = app::app().current_brightness;
     ctx.ui.clear();
-    ctx.ui.widgets.push(mk(ID_MENU_VALUE - 100, 0, 6, w, 22,
+    ctx.ui.widgets.push(mk(ctx, ID_MENU_VALUE - 100, 0, 6, w, 22,
         Kind::BoldLabel(l.quickdim_title.into(), 12, c::WHITE)));
     if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "center".into(); }
     // 用 DT_CENTER 的 Label 由主题绘制；这里保持与 XAML 一致的文本
-    ctx.ui.widgets.push(mk(ID_MENU_SLIDER, (w - 60) / 2, 30, 60, 120,
+    ctx.ui.widgets.push(mk(ctx, ID_MENU_SLIDER, (w - 60) / 2, 30, 60, 120,
         Kind::Slider { min: 0.01, max: 1.0, value: v, vertical: true }));
-    ctx.ui.widgets.push(mk(ID_MENU_VALUE, (w - 60) / 2, 152, 60, 20,
+    ctx.ui.widgets.push(mk(ctx, ID_MENU_VALUE, (w - 60) / 2, 152, 60, 20,
         Kind::Label(format!("{}%", (v * 100.0).round() as i32), 14, c::WHITE)));
     if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "center".into(); }
-    ctx.ui.widgets.push(mk(310, 8, 178, w - 16, 1, Kind::Separator));
-    ctx.ui.widgets.push(mk(ID_MENU_CONTROLS, 4, 182, w - 8, 26, Kind::Button(l.quickdim_controls.into())));
-    ctx.ui.widgets.push(mk(ID_MENU_EXIT, 4, 210, w - 8, 26, Kind::Button(l.quickdim_exit.into())));
+    ctx.ui.widgets.push(mk(ctx, 310, 8, 178, w - 16, 1, Kind::Separator));
+    ctx.ui.widgets.push(mk(ctx, ID_MENU_CONTROLS, 4, 182, w - 8, 26, Kind::Button(l.quickdim_controls.into())));
+    ctx.ui.widgets.push(mk(ctx, ID_MENU_EXIT, 4, 210, w - 8, 26, Kind::Button(l.quickdim_exit.into())));
 }
 
 pub fn on_tray_menu(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
@@ -653,11 +653,6 @@ pub fn show_tray_menu() {
     if a.hwnd_tray_menu == NULL { a.hwnd_tray_menu = create_tray_menu(); }
     let h = a.hwnd_tray_menu;
     if h == NULL { return; }
-    let mut cr = RECT::default();
-    unsafe { GetClientRect(h, &mut cr); }
-    if let Some(ctx) = unsafe { (ui::get_ctx(h) as *mut WindowCtx).as_mut() } {
-        ui::relayout_public(ctx, cr.width(), cr.height());
-    }
     unsafe {
         // 对应 TrayMenuWindow.Window_IsVisibleChanged 的任务栏方位定位：
         // 视觉边缘与工作区保持 12px（Win11 原生菜单间距）；图标在「隐藏的图标」浮出窗口里时贴光标弹出。
@@ -671,8 +666,18 @@ pub fn show_tray_menu() {
             let r = RECT::new(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             (r, r)
         };
-        let (cw, ch) = (cr.width(), cr.height());
-        let sc = app::app().scale;
+        // 目标显示器缩放比：优先用动态加载的 GetDpiForMonitor，取不到再退回主屏比例
+        let mut sc = app::app().scale;
+        if mon != NULL {
+            if let Some(f) = app::app().extra.dpi_for_monitor {
+                let (mut dx, mut dy) = (0u32, 0u32);
+                if f(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 && dx > 0 {
+                    sc = dx as f64 / 96.0;
+                }
+            }
+        }
+        let cw = ui::s_at(140, sc);
+        let ch = ui::s_at(240, sc);
         let gap = (12.0 * sc).round() as i32;   // 任务栏边缘间距
         let tip = (2.0 * sc).round() as i32;    // 溢出菜单贴光标
         let lift = (8.0 * sc).round() as i32;   // 左右任务栏时菜单底边与光标的关系
@@ -698,7 +703,22 @@ pub fn show_tray_menu() {
         // 最终夹紧用显示器整块区域，允许阴影区进入任务栏空间
         x = x.clamp(screen.left, (screen.right - cw).max(screen.left));
         y = y.clamp(screen.top, (screen.bottom - ch).max(screen.top));
+        // 先挪到目标显示器（保持原物理尺寸，让系统发 WM_DPICHANGED 按新 DPI 缩放）；
+        // 若系统没发（例如窗口隐藏时），再按目标 scale 补一次尺寸调整。
         SetWindowPos(h, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        if let Some(ctx) = (ui::get_ctx(h) as *mut WindowCtx).as_mut() {
+            let dpi = GetDpiForWindow(h);
+            let actual = if dpi > 0 { dpi as f64 / 96.0 } else { sc };
+            ctx.scale = actual;
+            let mut cr = RECT::default();
+            GetClientRect(h, &mut cr);
+            let (tw, th) = (ui::s_at(140, actual), ui::s_at(240, actual));
+            if cr.width() != tw || cr.height() != th {
+                SetWindowPos(h, HWND_TOPMOST, x, y, tw, th, SWP_NOZORDER | SWP_NOACTIVATE);
+                GetClientRect(h, &mut cr);
+            }
+            ui::relayout_public(ctx, cr.width(), cr.height());
+        }
         ShowWindow(h, SW_SHOW);
         // 对应 Activate() + Focus()：失去焦点才能触发 Window_Deactivated 自动收起
         SetForegroundWindow(h);

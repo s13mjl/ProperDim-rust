@@ -27,6 +27,7 @@ pub struct WindowCtx {
     pub title: String,
     pub show_title: bool,
     pub bg: COLORREF,
+    /// 最小尺寸（逻辑像素，如 350/200）；物理值在 WM_GETMINMAXINFO 按 scale 现算
     pub min_w: i32,
     pub min_h: i32,
     pub resizable: bool,
@@ -38,6 +39,8 @@ pub struct WindowCtx {
     pub max_h: i32,
     /// 上一次处理拖动事件的时间（用于把高刷鼠标的输入合并到帧率）
     pub drag_tick: u64,
+    /// 本窗口所在显示器的缩放比（逻辑像素 → 物理像素）。Per-Monitor V2 下每个窗口各自一份。
+    pub scale: f64,
 }
 
 impl WindowCtx {
@@ -46,15 +49,19 @@ impl WindowCtx {
             kind, ui: Ui::new(), title: title.to_string(), show_title,
             bg: c::BG, min_w: 0, min_h: 0, resizable: false, hide_on_deactivate: false,
             win_style: WS_POPUP, max_w: 0, max_h: 0, drag_tick: 0,
+            scale: app::app().scale,
         }
     }
+    pub fn px(&self, v: i32) -> i32 { s_at(v, self.scale) }
     pub fn title_rect(&self, w: i32, _h: i32) -> Option<RECT> {
-        if !self.show_title { None } else { Some(RECT::new(1, 1, w - 1, 1 + s(30))) }
+        if !self.show_title { None } else { Some(RECT::new(1, 1, w - 1, 1 + self.px(30))) }
     }
 }
 
 /// 逻辑像素 → 物理像素（对应 XAML 的 DIP）。
-pub fn s(v: i32) -> i32 { (v as f64 * app::app().scale).round() as i32 }
+pub fn s_at(v: i32, scale: f64) -> i32 { (v as f64 * scale).round() as i32 }
+/// 以启动时主屏的缩放比换算（用于应用级图标等不属于某个窗口的尺寸）。
+pub fn s(v: i32) -> i32 { s_at(v, app::app().scale) }
 
 pub const CLASS_PREFIX: &str = "ProperDimRust";
 
@@ -95,9 +102,27 @@ pub fn create_window(
             SendMessageW(hwnd, WM_SETICON, ICON_BIG, icon as isize);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL, icon as isize);
         }
-        theme::apply_round_region(hwnd, w, h, s(8));
+        // 窗口可能被直接创建在另一块缩放比不同的显示器上（例如上次保存的面板位置）：
+        // 按窗口实际所在显示器的 DPI 重新换算物理尺寸，避免初始就偏大/偏小。
+        let ctx_ref = &mut *boxed;
+        let old_scale = ctx_ref.scale;
+        let dpi = GetDpiForWindow(hwnd);
+        if dpi > 0 {
+            let new_scale = dpi as f64 / 96.0;
+            if (new_scale - old_scale).abs() > 1e-9 {
+                ctx_ref.scale = new_scale;
+                if w > 0 && h > 0 && old_scale > 0.0 {
+                    let nw = (w as f64 / old_scale * new_scale).round() as i32;
+                    let nh = (h as f64 / old_scale * new_scale).round() as i32;
+                    SetWindowPos(hwnd, NULL, 0, 0, nw, nh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+        let mut cr = RECT::default();
+        GetClientRect(hwnd, &mut cr);
+        theme::apply_round_region(hwnd, cr.width(), cr.height(), ctx_ref.px(8));
         app::app().extra.apply_window_attributes(hwnd);
-        relayout(&mut *boxed, w, h);
+        relayout(ctx_ref, cr.width(), cr.height());
     }
     hwnd
 }
@@ -137,26 +162,43 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             let tr = ctx.title_rect(cr.width(), cr.height());
             let title = tr.as_ref().map(|_| (tr.unwrap(), ctx.title.as_str()));
             paint_window(hwnd, &ctx.ui, ctx.bg, title,
-                app::app().icon, app::app().icon_large, app::app().scale);
+                app::app().icon, app::app().icon_large, ctx.scale);
+            return 0;
+        }
+        WM_DPICHANGED => {
+            // Per-Monitor V2：窗口被拖到另一块缩放比不同的显示器（或用户改了缩放）时，
+            // wParam 低字是新 DPI，lParam 是系统建议的新位置与尺寸（保持逻辑尺寸不变）。
+            let dpi = (wparam & 0xFFFF) as u32;
+            if dpi > 0 { ctx.scale = dpi as f64 / 96.0; }
+            if lparam != 0 {
+                let r = *(lparam as *const RECT);
+                SetWindowPos(hwnd, NULL, r.left, r.top, r.width(), r.height(),
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            let mut cr = RECT::default();
+            GetClientRect(hwnd, &mut cr);
+            theme::apply_round_region(hwnd, cr.width(), cr.height(), ctx.px(8));
+            relayout(ctx, cr.width(), cr.height());
+            InvalidateRect(hwnd, std::ptr::null(), TRUE);
             return 0;
         }
         WM_NCHITTEST => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
             let mut r = RECT::default(); GetWindowRect(hwnd, &mut r);
             let px = x - r.left; let py = y - r.top;
-            if ctx.show_title && py < s(30) && px < r.width() - s(70) { return HTCAPTION; }
-            if ctx.resizable && px > r.width() - s(16) && py > r.height() - s(16) { return HTBOTTOMRIGHT; }
+            if ctx.show_title && py < ctx.px(30) && px < r.width() - ctx.px(70) { return HTCAPTION; }
+            if ctx.resizable && px > r.width() - ctx.px(16) && py > r.height() - ctx.px(16) { return HTBOTTOMRIGHT; }
             return HTCLIENT;
         }
         WM_LBUTTONDOWN => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
             let mut cr = RECT::default(); GetClientRect(hwnd, &mut cr);
-            if ctx.show_title && y < s(30) && x < cr.width() - s(70) {
+            if ctx.show_title && y < ctx.px(30) && x < cr.width() - ctx.px(70) {
                 ReleaseCapture();
                 SendMessageW(hwnd, 0x00A1 /* WM_NCLBUTTONDOWN */, HTCAPTION as WPARAM, 0);
                 return 0;
             }
-            if ctx.resizable && x > cr.width() - s(16) && y > cr.height() - s(16) {
+            if ctx.resizable && x > cr.width() - ctx.px(16) && y > cr.height() - ctx.px(16) {
                 ReleaseCapture();
                 SendMessageW(hwnd, 0x00A1, HTBOTTOMRIGHT as WPARAM, 0);
                 return 0;
@@ -338,24 +380,24 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         WM_GETMINMAXINFO => {
             let mm = &mut *(lparam as *mut MINMAXINFO);
             if ctx.min_w > 0 {
-                mm.ptMinTrackSize.x = ctx.min_w;
-                mm.ptMinTrackSize.y = ctx.min_h;
+                mm.ptMinTrackSize.x = ctx.px(ctx.min_w);
+                mm.ptMinTrackSize.y = ctx.px(ctx.min_h);
             }
             // 对应 ResizeThumb_DragDelta 的 min/maxWidth：用户拖拽不能超过 150%
             if ctx.max_w > 0 {
-                mm.ptMaxTrackSize.x = ctx.max_w;
-                mm.ptMaxTrackSize.y = ctx.max_h;
+                mm.ptMaxTrackSize.x = ctx.px(ctx.max_w);
+                mm.ptMaxTrackSize.y = ctx.px(ctx.max_h);
             }
             return 0;
         }
         WM_SIZE => {
             let w = loword(lparam as usize); let h = hiword(lparam as usize);
-            theme::apply_round_region(hwnd, w, h, s(8));
+            theme::apply_round_region(hwnd, w, h, ctx.px(8));
             // 最小化时 wParam=SIZE_MINIMIZED、w/h=0。若把 0 写进配置，
             // 下次启动会按 0 尺寸创建窗口，表现为“进程在、窗口看不见”。
             // 同理过滤其它 0 尺寸消息（窗口刚创建/销毁时也可能出现）。
             if wparam != SIZE_MINIMIZED && w > 0 && h > 0 {
-                let sc = app::app().scale;
+                let sc = ctx.scale;
                 let lw = (w as f64 / sc).round();
                 let lh = (h as f64 / sc).round();
                 let mut a = app::app();
@@ -422,7 +464,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
 }
 
 fn relayout(ctx: &mut WindowCtx, pw: i32, ph: i32) {
-    let sc = app::app().scale;
+    let sc = ctx.scale;
     let w = (pw as f64 / sc).round() as i32;
     let h = (ph as f64 / sc).round() as i32;
     match ctx.kind {
@@ -456,7 +498,8 @@ fn dispatch(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
 pub fn hide(hwnd: HWND) { if hwnd != NULL { unsafe { ShowWindow(hwnd, SW_HIDE); } } }
 pub fn show(hwnd: HWND) { if hwnd != NULL { unsafe { ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd); } } }
 
-/// 便捷构造控件
-pub fn mk(id: u32, x: i32, y: i32, cw: i32, ch: i32, kind: Kind) -> Widget {
-    Widget::new(id, RECT::new(s(x), s(y), s(x + cw), s(y + ch)), kind)
+/// 便捷构造控件（坐标按窗口所在显示器的 scale 换算成物理像素）
+pub fn mk(ctx: &WindowCtx, id: u32, x: i32, y: i32, cw: i32, ch: i32, kind: Kind) -> Widget {
+    let sc = ctx.scale;
+    Widget::new(id, RECT::new(s_at(x, sc), s_at(y, sc), s_at(x + cw, sc), s_at(y + ch, sc)), kind)
 }

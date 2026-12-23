@@ -101,12 +101,13 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
     }
     let h = *slot;
     if h == NULL { return; }
+    // 先移到所有者窗口所在显示器（跨 DPI 时系统会发 WM_DPICHANGED 重算尺寸与布局）
+    center_window(h, s(cw), s(ch));
     let mut cr = RECT::default();
     unsafe { GetClientRect(h, &mut cr); }
     if let Some(ctx) = unsafe { (ui::get_ctx(h) as *mut WindowCtx).as_mut() } {
         ui::relayout_public(ctx, cr.width(), cr.height());
     }
-    center_window(h, s(cw), s(ch));
     app::begin_modal(); // 对应 ShowDialog()
     unsafe { ShowWindow(h, SW_SHOW); SetForegroundWindow(h); InvalidateRect(h, std::ptr::null(), FALSE); }
 }
@@ -158,7 +159,7 @@ pub fn show_schedule(edit: Option<usize>) {
     let (cw, ch) = saved_size(WindowKind::ScheduleDialog);
     let l = i18n::L;
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustSchedule", l.schedule_title, cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::ScheduleDialog, l.schedule_title, true); c.bg = c::BG; c.resizable = true; c.min_w = s(320); c.min_h = s(280); c.max_w = s(500); c.max_h = s(453); c });
+        || { let mut c = WindowCtx::new(WindowKind::ScheduleDialog, l.schedule_title, true); c.bg = c::BG; c.resizable = true; c.min_w = 320; c.min_h = 280; c.max_w = 500; c.max_h = 453; c });
 }
 
 pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
@@ -167,43 +168,43 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let (pm, is24, brightness, days) = unsafe { (SCH_PM, SCH_24H, SCH_BRIGHTNESS, SCH_DAYS) };
     let editing = app::app().edit_schedule_index.is_some();
     ctx.ui.clear();
-    ctx.ui.widgets.push(mk(ID_CLOSE, w - 32, 0, 32, 32, Kind::CloseButton("✕".into())));
-    let mut t = mk(1, 0, 38, w, 18, Kind::Label(l.time_label.into(), 12, c::LIGHT));
+    ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 32, 0, 32, 32, Kind::CloseButton("✕".into())));
+    let mut t = mk(ctx, 1, 0, 38, w, 18, Kind::Label(l.time_label.into(), 12, c::LIGHT));
     t.tag = "center".into();
     ctx.ui.widgets.push(t);
 
     let hh = if is24 { hour } else { let x = hour % 12; if x == 0 { 12 } else { x } };
-    ctx.ui.widgets.push(mk(ID_SCH_HOUR, 62, 58, 65, 24, Kind::Combo(format!("{:02}", hh))));
-    let mut colon = mk(2, 127, 58, 12, 24, Kind::Label(":".into(), 13, c::WHITE));
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_HOUR, 62, 58, 65, 24, Kind::Combo(format!("{:02}", hh))));
+    let mut colon = mk(ctx, 2, 127, 58, 12, 24, Kind::Label(":".into(), 13, c::WHITE));
     colon.tag = "center".into();
     ctx.ui.widgets.push(colon);
-    ctx.ui.widgets.push(mk(ID_SCH_MINUTE, 139, 58, 65, 24, Kind::Combo(format!("{:02}", minute))));
-    ctx.ui.widgets.push(mk(ID_SCH_AM, 210, 58, 42, 24, Kind::Radio(l.am.into(), !pm && !is24)));
-    ctx.ui.widgets.push(mk(ID_SCH_PM, 254, 58, 42, 24, Kind::Radio(l.pm.into(), pm && !is24)));
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_MINUTE, 139, 58, 65, 24, Kind::Combo(format!("{:02}", minute))));
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_AM, 210, 58, 42, 24, Kind::Radio(l.am.into(), !pm && !is24)));
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_PM, 254, 58, 42, 24, Kind::Radio(l.pm.into(), pm && !is24)));
     if is24 {
         ctx.ui.set_visible(ID_SCH_AM, false);
         ctx.ui.set_visible(ID_SCH_PM, false);
     }
 
-    ctx.ui.widgets.push(mk(ID_SCH_24H, 20, 88, 220, 20,
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_24H, 20, 88, 220, 20,
         Kind::CheckBox(l.use_24h.into(), is24)));
 
     let pct = format!("{}%", (brightness * 100.0).round() as i32);
-    ctx.ui.widgets.push(mk(3, 66, 112, 108, 18, Kind::Label(l.brightness_prefix.into(), 12, c::WHITE)));
-    ctx.ui.widgets.push(mk(4, 172, 112, 46, 18, Kind::Label(pct, 12, c::WHITE)));
-    let mut sld = mk(ID_SCH_SLIDER, 20, 134, 240, 24,
+    ctx.ui.widgets.push(mk(ctx, 3, 66, 112, 108, 18, Kind::Label(l.brightness_prefix.into(), 12, c::WHITE)));
+    ctx.ui.widgets.push(mk(ctx, 4, 172, 112, 46, 18, Kind::Label(pct, 12, c::WHITE)));
+    let mut sld = mk(ctx, ID_SCH_SLIDER, 20, 134, 240, 24,
         Kind::Slider { min: unsafe { SCH_MIN }, max: 1.0, value: brightness, vertical: false });
     sld.tag = "fine".into(); // 对应 DialogDimmerSlider_PreviewMouseWheel：固定 ±1%
     ctx.ui.widgets.push(sld);
-    ctx.ui.widgets.push(mk(ID_SCH_PREVIEW, 266, 136, 24, 20, Kind::PreviewButton));
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_PREVIEW, 266, 136, 24, 20, Kind::PreviewButton));
     if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "preview".into(); }
 
-    let mut days_label = mk(5, 0, 162, w, 18, Kind::Label(l.days_active.into(), 12, c::LIGHT));
+    let mut days_label = mk(ctx, 5, 0, 162, w, 18, Kind::Label(l.days_active.into(), 12, c::LIGHT));
     days_label.tag = "center".into();
     ctx.ui.widgets.push(days_label);
     let labels = l.day_short;
     for i in 0..7 {
-        ctx.ui.widgets.push(mk(ID_SCH_DAY_BASE + i, 10 + i as i32 * 43, 184, 40, 20,
+        ctx.ui.widgets.push(mk(ctx, ID_SCH_DAY_BASE + i, 10 + i as i32 * 43, 184, 40, 20,
             Kind::DayBox(labels[i as usize].into(), days[i as usize])));
     }
     // 对应 ValidateTime：时段冲突时把 Add 按钮改为提示文案并禁用（不是弹窗）
@@ -220,10 +221,10 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let label = if conflict { l.slot_conflict.to_string() }
         else if editing { l.update_event.into() } else { l.add_event.into() };
     let bw = if conflict { 200 } else { 130 };
-    let mut btn = mk(ID_SCH_ADD, (w - bw) / 2, 218, bw, 25, Kind::Button(label));
+    let mut btn = mk(ctx, ID_SCH_ADD, (w - bw) / 2, 218, bw, 25, Kind::Button(label));
     btn.enabled = !conflict;
     ctx.ui.widgets.push(btn);
-    ctx.ui.widgets.push(mk(999, w - 14, 274, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 274, 12, 12, Kind::ResizeGrip));
 }
 
 fn pick_number(hwnd: HWND, values: &[u32], current: u32) -> u32 {
@@ -395,35 +396,35 @@ pub fn show_min() {
     let (cw, ch) = saved_size(WindowKind::MinDialog);
     let l = i18n::L;
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustMin", "ProperDim", cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::MinDialog, l.min_title, true); c.bg = c::BG; c.resizable = true; c.min_w = s(300); c.min_h = s(260); c.max_w = s(450); c.max_h = s(390); c });
+        || { let mut c = WindowCtx::new(WindowKind::MinDialog, l.min_title, true); c.bg = c::BG; c.resizable = true; c.min_w = 300; c.min_h = 260; c.max_w = 450; c.max_h = 390; c });
 }
 
 pub fn layout_min(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
     let v = unsafe { MIN_VALUE };
     ctx.ui.clear();
-    ctx.ui.widgets.push(mk(ID_CLOSE, w - 45, 0, 45, 30, Kind::CloseButton("✕".into())));
-    let mut intro = mk(1, 15, 34, w - 30, 34,
+    ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 45, 0, 45, 30, Kind::CloseButton("✕".into())));
+    let mut intro = mk(ctx, 1, 15, 34, w - 30, 34,
         Kind::Label(l.min_intro.into(), 11, c::MUTED));
     intro.tag = "wrap_center".into();
     ctx.ui.widgets.push(intro);
-    ctx.ui.widgets.push(mk(2, 40, 76, 150, 20,
+    ctx.ui.widgets.push(mk(ctx, 2, 40, 76, 150, 20,
         Kind::Label(l.min_label.into(), 14, c::WHITE)));
-    ctx.ui.widgets.push(mk(3, 190, 76, 46, 20,
+    ctx.ui.widgets.push(mk(ctx, 3, 190, 76, 46, 20,
         Kind::Label(format!("{}%", (v * 100.0).round() as i32), 14, c::WHITE)));
-    let mut sld = mk(ID_MIN_SLIDER, 15, 102, 230, 24,
+    let mut sld = mk(ctx, ID_MIN_SLIDER, 15, 102, 230, 24,
         Kind::Slider { min: 0.01, max: 0.40, value: v, vertical: false });
     sld.tag = "fine".into(); // 对应 MinSlider_MouseWheel：固定 ±1%
     ctx.ui.widgets.push(sld);
-    ctx.ui.widgets.push(mk(ID_MIN_PREVIEW, 252, 104, 24, 20, Kind::PreviewButton));
+    ctx.ui.widgets.push(mk(ctx, ID_MIN_PREVIEW, 252, 104, 24, 20, Kind::PreviewButton));
     if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "preview".into(); }
-    let mut note = mk(4, 15, 132, w - 30, 52,
+    let mut note = mk(ctx, 4, 15, 132, w - 30, 52,
         Kind::Label(l.min_tip.into(), 11, c::MUTED));
     note.tag = "wrap_center".into();
     ctx.ui.widgets.push(note);
-    ctx.ui.widgets.push(mk(ID_MIN_OK, 40, 198, 100, 25, Kind::Button(l.min_ok.into())));
-    ctx.ui.widgets.push(mk(ID_MIN_CANCEL, 160, 198, 100, 25, Kind::Button(l.min_cancel.into())));
-    ctx.ui.widgets.push(mk(999, w - 14, 246, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, ID_MIN_OK, 40, 198, 100, 25, Kind::Button(l.min_ok.into())));
+    ctx.ui.widgets.push(mk(ctx, ID_MIN_CANCEL, 160, 198, 100, 25, Kind::Button(l.min_cancel.into())));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 246, 12, 12, Kind::ResizeGrip));
 }
 
 pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
@@ -482,36 +483,36 @@ pub fn show_info() {
     let (cw, ch) = saved_size(WindowKind::InfoWindow);
     let l = i18n::L;
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustInfo", l.info_title, cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::InfoWindow, l.info_title, true); c.bg = c::INFO_BG; c.resizable = true; c.min_w = s(320); c.min_h = s(394); c.max_w = s(480); c.max_h = s(591); c });
+        || { let mut c = WindowCtx::new(WindowKind::InfoWindow, l.info_title, true); c.bg = c::INFO_BG; c.resizable = true; c.min_w = 320; c.min_h = 394; c.max_w = 480; c.max_h = 591; c });
 }
 
 pub fn layout_info(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
     ctx.ui.clear();
-    ctx.ui.widgets.push(mk(ID_CLOSE, w - 40, 0, 40, 30, Kind::CloseButton("✕".into())));
+    ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 40, 0, 40, 30, Kind::CloseButton("✕".into())));
     // 图标（对应 AppInfoWindow 里 65×65 的 Image）
-    ctx.ui.widgets.push(mk(1, (w - 65) / 2, 80, 65, 65, Kind::IconBox));
-    let mut name = mk(2, 0, 152, w, 32, Kind::BoldLabel("ProperDim".into(), 24, c::WHITE));
+    ctx.ui.widgets.push(mk(ctx, 1, (w - 65) / 2, 80, 65, 65, Kind::IconBox));
+    let mut name = mk(ctx, 2, 0, 152, w, 32, Kind::BoldLabel("ProperDim".into(), 24, c::WHITE));
     name.tag = "center".into();
     ctx.ui.widgets.push(name);
-    let mut ver = mk(3, 0, 186, w, 18, Kind::Label(l.version_label(env!("CARGO_PKG_VERSION")), 12, c::DIM));
+    let mut ver = mk(ctx, 3, 0, 186, w, 18, Kind::Label(l.version_label(env!("CARGO_PKG_VERSION")), 12, c::DIM));
     ver.tag = "center".into();
     ctx.ui.widgets.push(ver);
 
     // 仅两个仓库链接：上游 + 本移植版
     for (i, url) in INFO_URLS.iter().enumerate() {
-        let mut l = mk(ID_INFO_LINK_BASE + i as u32, 20, 232 + i as i32 * 26, w - 40, 20,
+        let mut l = mk(ctx, ID_INFO_LINK_BASE + i as u32, 20, 232 + i as i32 * 26, w - 40, 20,
             Kind::Link((*url).into(), c::LINK));
         l.tag = "link".into();
         ctx.ui.widgets.push(l);
     }
 
-    ctx.ui.widgets.push(mk(ID_INFO_COOL, (w - 110) / 2, 300, 110, 26, Kind::Button(l.info_cool.into())));
+    ctx.ui.widgets.push(mk(ctx, ID_INFO_COOL, (w - 110) / 2, 300, 110, 26, Kind::Button(l.info_cool.into())));
     // 对应 XAML：HorizontalAlignment="Right" 且 TextDecorations="None"
-    let mut help = mk(ID_INFO_HELP, w - 70, 34, 62, 16, Kind::Link(l.info_help.into(), c::DIM));
+    let mut help = mk(ctx, ID_INFO_HELP, w - 70, 34, 62, 16, Kind::Link(l.info_help.into(), c::DIM));
     help.tag = "right nounderline".into();
     ctx.ui.widgets.push(help);
-    ctx.ui.widgets.push(mk(999, w - 14, 380, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 380, 12, 12, Kind::ResizeGrip));
 }
 
 /// 关闭 Info 并「返回」：Info 可能是从 QuickDim / 托盘菜单打开的，
@@ -574,7 +575,7 @@ pub fn show_warning(title: &str, message: &str, ok_only: bool, custom: &str, act
     let hwnd = &mut a.hwnd_warning as *mut HWND;
     let (cw, ch) = saved_size(WindowKind::Warning);
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustWarning", title, cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::Warning, "", true); c.bg = c::BG; c.resizable = true; c.min_w = s(300); c.min_h = s(150); c.max_w = s(450); c.max_h = s(225); c });
+        || { let mut c = WindowCtx::new(WindowKind::Warning, "", true); c.bg = c::BG; c.resizable = true; c.min_w = 300; c.min_h = 150; c.max_w = 450; c.max_h = 225; c });
 }
 
 pub fn layout_warning(ctx: &mut WindowCtx, w: i32, _h: i32) {
@@ -583,17 +584,17 @@ pub fn layout_warning(ctx: &mut WindowCtx, w: i32, _h: i32) {
     };
     ctx.title = title;
     ctx.ui.clear();
-    let mut msg = mk(1, 15, 36, w - 30, 58, Kind::Label(message, 11, c::WHITE));
+    let mut msg = mk(ctx, 1, 15, 36, w - 30, 58, Kind::Label(message, 11, c::WHITE));
     msg.tag = "wrap_center".into();
     ctx.ui.widgets.push(msg);
     if ok_only {
-        ctx.ui.widgets.push(mk(ID_WARN_YES, (w - 75) / 2, 100, 75, 25, Kind::Button(custom)));
+        ctx.ui.widgets.push(mk(ctx, ID_WARN_YES, (w - 75) / 2, 100, 75, 25, Kind::Button(custom)));
     } else {
         let l = i18n::L;
-        ctx.ui.widgets.push(mk(ID_WARN_YES, 60, 100, 75, 25, Kind::Button(l.warn_yes.into())));
-        ctx.ui.widgets.push(mk(ID_WARN_NO, 160, 100, 75, 25, Kind::Button(l.warn_no.into())));
+        ctx.ui.widgets.push(mk(ctx, ID_WARN_YES, 60, 100, 75, 25, Kind::Button(l.warn_yes.into())));
+        ctx.ui.widgets.push(mk(ctx, ID_WARN_NO, 160, 100, 75, 25, Kind::Button(l.warn_no.into())));
     }
-    ctx.ui.widgets.push(mk(999, w - 14, 136, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 136, 12, 12, Kind::ResizeGrip));
 }
 
 pub fn on_warning(_ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
