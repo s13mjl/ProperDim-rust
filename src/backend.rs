@@ -2,7 +2,7 @@
 //! `MainWindow.RefreshMonitors()` / `MainWindow.ApplyBrightness()` 的后端实现。
 //! 默认走真实 Win32；加 `--demo` 参数（或 PROPERDIM_DEMO=1）时切换到 StubBackend，
 //! 只演示前端、不改屏幕亮度，便于安全预览界面。
-#![allow(dead_code, non_snake_case)]
+#![allow(non_snake_case)]
 
 use crate::native::*;
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // 字段在枚举时全部填充，供诊断/后续功能读取
 pub struct MonitorInfo {
     pub handle: isize,
     pub device_name: String,
@@ -35,7 +36,6 @@ pub trait Backend {
     fn force_reset(&mut self);
     /// panic 钩子专用：直接写硬件，不访问 worker、不 join，避免自连接死锁。
     fn emergency_reset(&mut self);
-    fn is_demo(&self) -> bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -415,7 +415,10 @@ pub struct EnumCtx {
     pub cfg: DisplayConfig,
 }
 
+/// `EnumDisplayMonitors` 回调。SAFETY: `data` 由 `refresh_monitors` 传入 `&mut EnumCtx as *mut _`，
+/// 在整个枚举调用期间有效；回调在调用返回前同步执行。
 unsafe extern "system" fn enum_monitor_proc(hmon: HWND, _hdc: HDC, _r: *mut RECT, data: LPARAM) -> BOOL {
+    unsafe {
     let ctx = &mut *(data as *mut EnumCtx);
     let mut mi = MONITORINFOEXW::default();
     mi.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
@@ -468,6 +471,7 @@ unsafe extern "system" fn enum_monitor_proc(hmon: HWND, _hdc: HDC, _r: *mut RECT
         gamma_supported: gamma_supported && !is_virtual, is_primary: primary, is_hdr,
     });
     TRUE
+    }
 }
 
 fn friendly_name(device: &str, adapter: &str) -> String {
@@ -653,7 +657,6 @@ impl Backend for Win32Backend {
         }
         self.write_identity_magnification();
     }
-    fn is_demo(&self) -> bool { false }
 }
 
 impl Drop for Win32Backend {
@@ -684,7 +687,6 @@ impl Backend for StubBackend {
     fn shutdown(&mut self) {}
     fn force_reset(&mut self) { self.last_brightness = 1.0; }
     fn emergency_reset(&mut self) {}
-    fn is_demo(&self) -> bool { true }
 }
 
 pub fn create_backend(demo: bool) -> Box<dyn Backend> {

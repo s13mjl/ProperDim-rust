@@ -1,6 +1,5 @@
 //! 对应原项目的 `App.xaml` 全局样式 + 各 XAML 中的 ControlTemplate / Style。
 //! 用 GDI owner-draw 复刻暗色主题、圆角窗口、自定义滑块、复选框、Tab、按钮与超链接。
-#![allow(dead_code)]
 
 use crate::native::*;
 use std::collections::HashMap;
@@ -13,18 +12,15 @@ pub mod c {
     pub const PANEL: COLORREF = rgb(0x3E, 0x3E, 0x42);
     pub const BORDER: COLORREF = rgb(0x3F, 0x3F, 0x46);
     pub const TRACK: COLORREF = rgb(0x3E, 0x3E, 0x42);
-    pub const TRACK_LINE: COLORREF = rgb(0x55, 0x55, 0x55);
     pub const WHITE: COLORREF = rgb(0xFF, 0xFF, 0xFF);
     pub const TITLE_TEXT: COLORREF = rgb(0xAA, 0xAA, 0xAA);
     pub const MUTED: COLORREF = rgb(0x90, 0x90, 0x90);
     pub const DIM: COLORREF = rgb(0x80, 0x80, 0x80);
     pub const LIGHT: COLORREF = rgb(0xD3, 0xD3, 0xD3);
-    pub const PALE: COLORREF = rgb(0xCC, 0xCC, 0xCC);
     pub const LINK: COLORREF = rgb(0x00, 0x7A, 0xCC);
     pub const LINK_HOVER: COLORREF = rgb(0x33, 0x99, 0xFF);
     pub const RED: COLORREF = rgb(0x99, 0x33, 0x33);
     pub const RED_HOVER: COLORREF = rgb(0xB0, 0x3F, 0x3F);
-    pub const DELETE_RED: COLORREF = rgb(0xFF, 0x55, 0x55);
     pub const PREVIEW_BLUE: COLORREF = rgb(0x57, 0x77, 0xA3);
     pub const HOVER: COLORREF = rgb(0x50, 0x50, 0x55);
     /// 对应 XAML 滑块 Thumb：`Ellipse Fill="#B8B8B8" Stroke="#7E7E7E" StrokeThickness="2"`。
@@ -143,9 +139,6 @@ impl Painter {
     pub fn fill(&self, r: RECT, color: COLORREF) {
         unsafe { FillRect(self.dc, &r, cached_brush(color)); }
     }
-    pub fn frame(&self, r: RECT, color: COLORREF) {
-        frame_with_brush(self.dc, &r, cached_brush(color));
-    }
     pub fn round(&self, r: RECT, radius: i32, fill: COLORREF, border: Option<COLORREF>) {
         unsafe {
             let br = cached_brush(fill);
@@ -155,14 +148,6 @@ impl Painter {
             RoundRect(self.dc, r.left, r.top, r.right, r.bottom, self.px(radius * 2), self.px(radius * 2));
             SelectObject(self.dc, old_br);
             SelectObject(self.dc, old_pen);
-        }
-    }
-    pub fn rect(&self, r: RECT, fill: COLORREF) {
-        unsafe {
-            let br = cached_brush(fill);
-            let old = SelectObject(self.dc, br as HGDIOBJ);
-            Rectangle(self.dc, r.left, r.top, r.right, r.bottom);
-            SelectObject(self.dc, old);
         }
     }
     pub fn line(&self, x1: i32, y1: i32, x2: i32, y2: i32, color: COLORREF, width: i32) {
@@ -225,18 +210,6 @@ fn dashed_frame(dc: HDC, r: &RECT, color: COLORREF) {
     }
 }
 
-/// GDI 没有 FrameRect 的独立声明，这里用四个 1px 矩形实现描边。
-fn frame_with_brush(dc: HDC, r: &RECT, br: HBRUSH) {
-    unsafe {
-        let t = RECT::new(r.left, r.top, r.right, r.top + 1);
-        let b = RECT::new(r.left, r.bottom - 1, r.right, r.bottom);
-        let l = RECT::new(r.left, r.top, r.left + 1, r.bottom);
-        let rr = RECT::new(r.right - 1, r.top, r.right, r.bottom);
-        FillRect(dc, &t, br); FillRect(dc, &b, br);
-        FillRect(dc, &l, br); FillRect(dc, &rr, br);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 控件模型（每个 XAML 元素对应一个 Widget）
 // ---------------------------------------------------------------------------
@@ -286,7 +259,6 @@ pub enum Event {
     Click(u32),
     Check(u32, bool),
     Value(u32, f64),
-    Text(u32, String),
     Wheel(u32, i32),
     DoubleClick(u32),
     Key(u32, i32),
@@ -348,12 +320,6 @@ impl Ui {
                 Kind::CheckBox(_, b) | Kind::DayBox(_, b) | Kind::Radio(_, b) => *b = v,
                 _ => {}
             }
-        }
-    }
-    pub fn checked(&self, id: u32) -> bool {
-        match self.get(id).map(|w| &w.kind) {
-            Some(Kind::CheckBox(_, b)) | Some(Kind::DayBox(_, b)) | Some(Kind::Radio(_, b)) => *b,
-            _ => false,
         }
     }
     pub fn set_enabled(&mut self, id: u32, v: bool) {
@@ -763,10 +729,11 @@ pub mod gp {
             let lib = wide("gdiplus.dll");
             let h = LoadLibraryW(lib.as_ptr());
             if h == 0 { return None; }
+            // SAFETY: 调用方在 `load()` 里已确认 h 是 LoadLibrary 成功返回的模块句柄
             unsafe fn sym(h: HMODULE, name: &str) -> *const std::ffi::c_void {
                 let mut v = name.as_bytes().to_vec();
                 v.push(0);
-                GetProcAddress(h, v.as_ptr())
+                unsafe { GetProcAddress(h, v.as_ptr()) }
             }
             macro_rules! sym_as {
                 ($name:literal, $t:ty) => {{

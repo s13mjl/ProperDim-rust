@@ -1,5 +1,4 @@
 //! 1:1 对应 `ControlPanel.xaml(.cs)` 与 `TrayMenuWindow.xaml(.cs)`。
-#![allow(dead_code, static_mut_refs)]
 
 use crate::app;
 use crate::config;
@@ -41,7 +40,6 @@ pub const ID_MENU_VALUE: u32 = 301;
 pub const ID_MENU_CONTROLS: u32 = 302;
 pub const ID_MENU_EXIT: u32 = 303;
 
-static mut CURRENT_TAB: u32 = 0;
 static PANEL_CLASS: &str = "ProperDimRustControlPanel";
 static MENU_CLASS: &str = "ProperDimRustTrayMenu";
 
@@ -141,10 +139,10 @@ fn sorted_schedule_indices(list: &[config::DimSchedule]) -> Vec<usize> {
 /// 对应 `HandleClosure`：关闭时把 Tab 归零、日程列表滚回顶部。
 pub fn reset_panel_state(hwnd: HWND) {
     if hwnd == NULL { return; }
-    unsafe { CURRENT_TAB = 0; }
     let mut cr = RECT::default();
     unsafe { GetClientRect(hwnd, &mut cr); }
     if let Some(ctx) = unsafe { (ui::get_ctx(hwnd) as *mut WindowCtx).as_mut() } {
+        ctx.tab = 0;
         ctx.ui.scroll_offset = 0;
         ctx.ui.selected_row = None;
         ui::relayout_public(ctx, cr.width(), cr.height());
@@ -155,10 +153,10 @@ pub fn reset_panel_state(hwnd: HWND) {
 /// 对应 ScheduleEvaluated / ScheduleTriggered 订阅的 `RefreshList()`。
 pub fn refresh_schedule_list(hwnd: HWND) {
     if hwnd == NULL { return; }
-    if unsafe { CURRENT_TAB } != 1 { return; }
     let mut cr = RECT::default();
     unsafe { GetClientRect(hwnd, &mut cr); }
     if let Some(ctx) = unsafe { (ui::get_ctx(hwnd) as *mut WindowCtx).as_mut() } {
+        if ctx.tab != 1 { return; }
         let (scroll, sel, focus, capture) =
             (ctx.ui.scroll_offset, ctx.ui.selected_row, ctx.ui.focus, ctx.ui.capture);
         ui::relayout_public(ctx, cr.width(), cr.height());
@@ -171,7 +169,7 @@ pub fn refresh_schedule_list(hwnd: HWND) {
 }
 
 fn set_tab(tab: u32, ctx: &mut WindowCtx, hwnd: HWND) {
-    unsafe { CURRENT_TAB = tab; }
+    ctx.tab = tab;
     let mut cr = RECT::default();
     unsafe { GetClientRect(hwnd, &mut cr); }
     ui::relayout_public(ctx, cr.width(), cr.height());
@@ -209,7 +207,7 @@ fn relayout(ctx: &mut WindowCtx, hwnd: HWND) {
 
 pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
     let l = i18n::L;
-    let tab = unsafe { CURRENT_TAB };
+    let tab = ctx.tab;
     let a = app::app();
     let brightness = a.current_brightness;
     let st = a.settings.clone();
@@ -479,7 +477,7 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
         Event::Wheel(id, delta) => {
             if (ID_TAB_CONTROLS..=ID_TAB_OPTIONS).contains(&id) {
                 // 对应 TabsArea_MouseWheel：滚轮切换 Tab
-                let cur = unsafe { CURRENT_TAB };
+                let cur = ctx.tab;
                 // 对应 TabsArea_MouseWheel：滚轮向上(Delta>0)切到下一个 Tab
                 let next = if delta > 0 { (cur + 1) % 4 } else { (cur + 4 - 1) % 4 };
                 set_tab(next, ctx, hwnd);
@@ -487,7 +485,7 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                 app::app().last_user_interaction = app::now_ms();
                 let v = ctx.ui.value(ID_SLIDER);
                 app::apply_brightness(v, false, false, 0, false);
-            } else if unsafe { CURRENT_TAB } == 1 {
+            } else if ctx.tab == 1 {
                 // 对应 ScheduleList_PreviewMouseWheel：滚动日程列表
                 let len = app::app().settings.saved_schedules.len() as i32;
                 ctx.ui.scroll_offset = (ctx.ui.scroll_offset - delta.signum()).clamp(0, (len - 1).max(0));
@@ -508,12 +506,12 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                         .and_then(|id| ctx.ui.get(id).map(|w| matches!(w.kind, Kind::Tab(..))))
                         .unwrap_or(false);
                     if on_tab {
-                        let cur = unsafe { CURRENT_TAB };
+                        let cur = ctx.tab;
                         let next = if vk == VK_LEFT { (cur + 4 - 1) % 4 } else { (cur + 1) % 4 };
                         set_tab(next, ctx, hwnd);
                     }
                 }
-                VK_UP | VK_DOWN if unsafe { CURRENT_TAB } == 1 => {
+                VK_UP | VK_DOWN if ctx.tab == 1 => {
                     // 对应 ListBox 键盘导航：沿「显示顺序」移动，并把新选中项滚入可视区
                     let order = sorted_schedule_indices(&app::app().settings.saved_schedules);
                     if !order.is_empty() {
@@ -527,7 +525,7 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                         ensure_row_visible(hwnd, ctx, real, &order);
                     }
                 }
-                VK_RETURN | VK_SPACE if unsafe { CURRENT_TAB } == 1 => {
+                VK_RETURN | VK_SPACE if ctx.tab == 1 => {
                     // 对应 ScheduleList_PreviewKeyDown：Enter/Space 编辑选中日程
                     if let Some(real) = ctx.ui.selected_row {
                         if real < app::app().settings.saved_schedules.len() {
@@ -538,7 +536,7 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                 _ => {}
             }
         }
-        Event::Text(..) | Event::None => {}
+        Event::None => {}
     }
 }
 

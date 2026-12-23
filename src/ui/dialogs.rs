@@ -1,5 +1,4 @@
 //! 1:1 对应 `ScheduleDialog` / `MinBrightnessDialog` / `AppInfoWindow` / `WarningMessage`。
-#![allow(dead_code, static_mut_refs)]
 
 use crate::app;
 use crate::config::{self, DimSchedule};
@@ -41,20 +40,35 @@ const INFO_H: i32 = 394;
 const WARN_W: i32 = 300;
 const WARN_H: i32 = 150;
 
-static mut SCH_TIME: (u32, u32) = (12, 0);
-static mut SCH_PM: bool = false;
-static mut SCH_24H: bool = false;
-static mut SCH_BRIGHTNESS: f64 = 1.0;
-/// 对应 `DialogDimmerSlider.Minimum = ConfigManager.Settings.GlobalMinimum`。
-static mut SCH_MIN: f64 = 0.30;
-static mut SCH_DAYS: [bool; 7] = [true; 7];
+/// 对话框的暂时状态。挂在 `App::scratch` 上，窗口关闭即复位（不再用 static mut）。
+#[derive(Clone)]
+pub struct DialogScratch {
+    pub sch_time: (u32, u32),
+    pub sch_pm: bool,
+    pub sch_24h: bool,
+    pub sch_brightness: f64,
+    /// 对应 `DialogDimmerSlider.Minimum = ConfigManager.Settings.GlobalMinimum`。
+    pub sch_min: f64,
+    pub sch_days: [bool; 7],
+    pub min_value: f64,
+    pub warn_title: String,
+    pub warn_message: String,
+    pub warn_ok_only: bool,
+    pub warn_custom: String,
+}
+impl Default for DialogScratch {
+    fn default() -> Self {
+        DialogScratch {
+            sch_time: (12, 0), sch_pm: false, sch_24h: false, sch_brightness: 1.0,
+            sch_min: 0.30, sch_days: [true; 7], min_value: 0.30,
+            warn_title: String::new(), warn_message: String::new(),
+            warn_ok_only: false, warn_custom: String::new(),
+        }
+    }
+}
+
 /// UI 顺序 M,T,W,Th,F,S,Su → C# 的短日名（对应 `_shortDays[DayOfWeek]`）。
 const UI_SHORT: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-static mut MIN_VALUE: f64 = 0.30;
-static mut WARN_TITLE: String = String::new();
-static mut WARN_MESSAGE: String = String::new();
-static mut WARN_OK_ONLY: bool = false;
-static mut WARN_CUSTOM: String = String::new();
 
 fn center_window(hwnd: HWND, w: i32, h: i32) {
     unsafe {
@@ -119,39 +133,41 @@ pub fn show_schedule(edit: Option<usize>) {
     let mut a = app::app();
     a.edit_schedule_index = edit;
     let st = a.settings.clone();
-    unsafe {
-        SCH_24H = st.use_military_time;
-        SCH_MIN = st.global_minimum.clamp(0.01, 1.0);
+    let min_g = st.global_minimum.clamp(0.01, 1.0);
+    {
+        let sc = &mut a.scratch;
+        sc.sch_24h = st.use_military_time;
+        sc.sch_min = min_g;
         if let Some(i) = edit {
-            if let Some(sc) = st.saved_schedules.get(i) {
-                SCH_TIME = sc.time;
-                SCH_PM = sc.time.0 >= 12;
-                SCH_BRIGHTNESS = sc.brightness.max(SCH_MIN).min(1.0);
+            if let Some(s) = st.saved_schedules.get(i) {
+                sc.sch_time = s.time;
+                sc.sch_pm = s.time.0 >= 12;
+                sc.sch_brightness = s.brightness.max(min_g).min(1.0);
                 // 对应 SetDayCheckboxes：兼容 "Mo" / "M" / "Monday" 等形式，按 ',' 与 ' ' 分割
-                let parts: Vec<&str> = sc.days.split(|c| c == ',' || c == ' ')
-                    .filter(|s| !s.is_empty()).collect();
+                let parts: Vec<&str> = s.days.split(|c| c == ',' || c == ' ')
+                    .filter(|x| !x.is_empty()).collect();
                 let aliases = [("Mo", "M", "Monday"), ("Tu", "T", "Tuesday"),
                     ("We", "W", "Wednesday"), ("Th", "", "Thursday"),
                     ("Fr", "F", "Friday"), ("Sa", "S", "Saturday"),
                     ("Su", "", "Sunday")];
                 for k in 0..7 {
                     let (a1, a2, full) = aliases[k];
-                    SCH_DAYS[k] = parts.iter().any(|p| *p == a1 || *p == full || (!a2.is_empty() && *p == a2));
+                    sc.sch_days[k] = parts.iter().any(|p| *p == a1 || *p == full || (!a2.is_empty() && *p == a2));
                 }
             }
         } else {
             // 对应 Add 模式默认值：当前时间 + Max(Minimum, LastOpacity)
             let mut now = SYSTEMTIME::default();
-            GetLocalTime(&mut now);
-            SCH_TIME = (now.wHour as u32, now.wMinute as u32);
-            SCH_PM = SCH_TIME.0 >= 12;
-            SCH_BRIGHTNESS = st.last_opacity.max(SCH_MIN).min(1.0);
+            unsafe { GetLocalTime(&mut now); }
+            sc.sch_time = (now.wHour as u32, now.wMinute as u32);
+            sc.sch_pm = sc.sch_time.0 >= 12;
+            sc.sch_brightness = st.last_opacity.max(min_g).min(1.0);
             // 对应 string.IsNullOrEmpty(savedDays) → 全选
             let days_src = if st.last_schedule_days.trim().is_empty() {
                 "Mo, Tu, We, Th, Fr, Sa, Su".to_string()
             } else { st.last_schedule_days.clone() };
             for (k, d) in UI_SHORT.iter().enumerate() {
-                SCH_DAYS[k] = days_src.contains(d);
+                sc.sch_days[k] = days_src.contains(d);
             }
         }
     }
@@ -164,9 +180,11 @@ pub fn show_schedule(edit: Option<usize>) {
 
 pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
-    let (hour, minute) = unsafe { SCH_TIME };
-    let (pm, is24, brightness, days) = unsafe { (SCH_PM, SCH_24H, SCH_BRIGHTNESS, SCH_DAYS) };
-    let editing = app::app().edit_schedule_index.is_some();
+    let a = app::app();
+    let (hour, minute) = a.scratch.sch_time;
+    let (pm, is24, brightness, days, sch_min) = (a.scratch.sch_pm, a.scratch.sch_24h,
+        a.scratch.sch_brightness, a.scratch.sch_days, a.scratch.sch_min);
+    let editing = a.edit_schedule_index.is_some();
     ctx.ui.clear();
     ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 32, 0, 32, 32, Kind::CloseButton("✕".into())));
     let mut t = mk(ctx, 1, 0, 38, w, 18, Kind::Label(l.time_label.into(), 12, c::LIGHT));
@@ -193,7 +211,7 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     ctx.ui.widgets.push(mk(ctx, 3, 66, 112, 108, 18, Kind::Label(l.brightness_prefix.into(), 12, c::WHITE)));
     ctx.ui.widgets.push(mk(ctx, 4, 172, 112, 46, 18, Kind::Label(pct, 12, c::WHITE)));
     let mut sld = mk(ctx, ID_SCH_SLIDER, 20, 134, 240, 24,
-        Kind::Slider { min: unsafe { SCH_MIN }, max: 1.0, value: brightness, vertical: false });
+        Kind::Slider { min: sch_min, max: 1.0, value: brightness, vertical: false });
     sld.tag = "fine".into(); // 对应 DialogDimmerSlider_PreviewMouseWheel：固定 ±1%
     ctx.ui.widgets.push(sld);
     ctx.ui.widgets.push(mk(ctx, ID_SCH_PREVIEW, 266, 136, 24, 20, Kind::PreviewButton));
@@ -211,10 +229,8 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let actual_hour = if is24 { hour } else if pm { (hour % 12) + 12 } else { hour % 12 };
     let cur_days = UI_SHORT.iter().enumerate()
         .filter(|(k, _)| days[*k]).map(|(_, d)| *d).collect::<Vec<_>>().join(",");
-    let conflict = {
-        let a = app::app();
-        config::schedule_conflicts(&a.settings.saved_schedules, (actual_hour, minute), &cur_days, a.edit_schedule_index)
-    };
+    let conflict = config::schedule_conflicts(&a.settings.saved_schedules,
+        (actual_hour, minute), &cur_days, a.edit_schedule_index);
     let label = if conflict { l.slot_conflict.to_string() }
         else if editing { l.update_event.into() } else { l.add_event.into() };
     let bw = if conflict { 200 } else { 130 };
@@ -247,35 +263,43 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             match id {
                 ID_CLOSE => { unsafe { ShowWindow(hwnd, SW_HIDE); } app::trigger_save(); app::end_modal(); },
                 ID_SCH_HOUR => {
-                    let (h, m) = unsafe { SCH_TIME };
-                    let is24 = unsafe { SCH_24H };
+                    let a = app::app();
+                    let (h, m) = a.scratch.sch_time;
+                    let (is24, pm) = (a.scratch.sch_24h, a.scratch.sch_pm);
                     let values: Vec<u32> = if is24 { (0..24).collect() } else { (1..=12).collect() };
                     let cur = if is24 { h } else { let x = h % 12; if x == 0 { 12 } else { x } };
                     let picked = pick_number(hwnd, &values, cur);
-                    unsafe {
-                        SCH_TIME = (if is24 { picked } else {
-                            let pm = SCH_PM;
-                            let mut hh = picked % 12;
-                            if pm { hh += 12; }
-                            if hh == 12 && !pm { hh = 0; }
-                            hh
-                        }, m);
-                    }
+                    let new_h = if is24 { picked } else {
+                        let mut hh = picked % 12;
+                        if pm { hh += 12; }
+                        if hh == 12 && !pm { hh = 0; }
+                        hh
+                    };
+                    app::app().scratch.sch_time = (new_h, m);
                     relayout_hwnd(ctx, hwnd);
                 }
                 ID_SCH_MINUTE => {
-                    let (h, _) = unsafe { SCH_TIME };
+                    let a = app::app();
+                    let (h, cur) = a.scratch.sch_time;
                     let values: Vec<u32> = (0..60).collect();
-                    let m = pick_number(hwnd, &values, unsafe { SCH_TIME.1 });
-                    unsafe { SCH_TIME = (h, m); }
+                    let m = pick_number(hwnd, &values, cur);
+                    app::app().scratch.sch_time = (h, m);
                     relayout_hwnd(ctx, hwnd);
                 }
-                ID_SCH_AM | ID_SCH_PM => { unsafe { SCH_PM = id == ID_SCH_PM; } relayout_hwnd(ctx, hwnd); }
-                ID_SCH_PREVIEW => app::start_preview(unsafe { SCH_BRIGHTNESS }),
+                ID_SCH_AM | ID_SCH_PM => {
+                    app::app().scratch.sch_pm = id == ID_SCH_PM;
+                    relayout_hwnd(ctx, hwnd);
+                }
+                ID_SCH_PREVIEW => {
+                    let v = app::app().scratch.sch_brightness;
+                    app::start_preview(v);
+                }
                 ID_SCH_ADD => add_schedule(ctx, hwnd),
                 i if (ID_SCH_DAY_BASE..ID_SCH_DAY_BASE + 7).contains(&i) => {
                     let k = (i - ID_SCH_DAY_BASE) as usize;
-                    unsafe { SCH_DAYS[k] = !SCH_DAYS[k]; }
+                    let mut a = app::app();
+                    let cur = a.scratch.sch_days[k];
+                    a.scratch.sch_days[k] = !cur;
                     relayout_hwnd(ctx, hwnd);
                 }
                 _ => {}
@@ -288,19 +312,19 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                 return;
             }
             if id == ID_SCH_24H {
-                unsafe {
-                    // 对应 Is24hCheck_Changed：切回 12 小时制时同步 AM/PM，并隐藏 AM/PM 控件
-                    if !v { SCH_PM = SCH_TIME.0 >= 12; }
-                    SCH_24H = v;
-                }
-                app::app().settings.use_military_time = v;
+                // 对应 Is24hCheck_Changed：切回 12 小时制时同步 AM/PM，并隐藏 AM/PM 控件
+                let mut a = app::app();
+                let h = a.scratch.sch_time.0;
+                if !v { a.scratch.sch_pm = h >= 12; }
+                a.scratch.sch_24h = v;
+                a.settings.use_military_time = v;
                 app::trigger_save();
                 relayout_hwnd(ctx, hwnd);
             }
         }
         Event::Value(id, v) => {
             if id == ID_SCH_SLIDER {
-                unsafe { SCH_BRIGHTNESS = v; }
+                app::app().scratch.sch_brightness = v;
                 // 对应 DialogSlider_ValueChanged：仅拖动时实时预览（滚轮不预览）
                 if ctx.ui.capture == Some(ID_SCH_SLIDER) {
                     if ctx.ui.slider_click { app::start_preview(v); } else { app::preview_value(v); }
@@ -322,7 +346,11 @@ fn relayout_hwnd(ctx: &mut WindowCtx, hwnd: HWND) {
 }
 
 fn add_schedule(_ctx: &mut WindowCtx, hwnd: HWND) {
-    let (time, pm, is24, brightness, days) = unsafe { (SCH_TIME, SCH_PM, SCH_24H, SCH_BRIGHTNESS, SCH_DAYS) };
+    let (time, pm, is24, brightness, days) = {
+        let a = app::app();
+        let sc = &a.scratch;
+        (sc.sch_time, sc.sch_pm, sc.sch_24h, sc.sch_brightness, sc.sch_days)
+    };
     if !days.iter().any(|b| *b) {
         let l = i18n::L;
         show_warning(l.missing_days_title, l.missing_days_msg, true, l.missing_days_ok, WarningAction::None);
@@ -383,7 +411,10 @@ fn refresh_panel() {
 // MinBrightnessDialog
 // ---------------------------------------------------------------------------
 pub fn show_min() {
-    unsafe { MIN_VALUE = app::app().settings.global_minimum; }
+    {
+        let mut a = app::app();
+        a.scratch.min_value = a.settings.global_minimum;
+    }
     let hwnd = &mut app::app().hwnd_min as *mut HWND;
     let (cw, ch) = saved_size(WindowKind::MinDialog);
     let l = i18n::L;
@@ -393,7 +424,7 @@ pub fn show_min() {
 
 pub fn layout_min(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
-    let v = unsafe { MIN_VALUE };
+    let v = app::app().scratch.min_value;
     ctx.ui.clear();
     ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 45, 0, 45, 30, Kind::CloseButton("✕".into())));
     let mut intro = mk(ctx, 1, 15, 34, w - 30, 34,
@@ -423,9 +454,12 @@ pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
     match ev {
         Event::Click(id) => match id {
             ID_CLOSE | ID_MIN_CANCEL => { unsafe { ShowWindow(hwnd, SW_HIDE); } app::trigger_save(); app::end_modal(); },
-            ID_MIN_PREVIEW => app::start_preview(unsafe { MIN_VALUE }),
+            ID_MIN_PREVIEW => {
+                let v = app::app().scratch.min_value;
+                app::start_preview(v);
+            }
             ID_MIN_OK => {
-                let v = unsafe { MIN_VALUE };
+                let v = app::app().scratch.min_value;
                 let mut a = app::app();
                 a.settings.global_minimum = v;
                 config::save(&a.settings);
@@ -438,7 +472,7 @@ pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
         },
         Event::Value(id, v) => {
             if id == ID_MIN_SLIDER {
-                unsafe { MIN_VALUE = v; }
+                app::app().scratch.min_value = v;
                 // 对应 MinSlider_PreviewMouseMove：拖动时实时预览最小亮度的实际效果
                 if ctx.ui.capture == Some(ID_MIN_SLIDER) {
                     if ctx.ui.slider_click { app::start_preview(v); } else { app::preview_value(v); }
@@ -447,7 +481,8 @@ pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
             }
         }
         Event::Key(_, vk) if vk == VK_RETURN || vk == VK_SPACE => {
-            app::start_preview(unsafe { MIN_VALUE });
+            let v = app::app().scratch.min_value;
+            app::start_preview(v);
         }
         _ => {}
     }
@@ -555,13 +590,14 @@ pub fn on_info(_ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
 // WarningMessage
 // ---------------------------------------------------------------------------
 pub fn show_warning(title: &str, message: &str, ok_only: bool, custom: &str, action: WarningAction) {
-    unsafe {
-        WARN_TITLE = title.to_string();
-        WARN_MESSAGE = message.to_string();
-        WARN_OK_ONLY = ok_only;
-        WARN_CUSTOM = if custom.is_empty() { i18n::L.ok.into() } else { custom.to_string() };
-    }
     let mut a = app::app();
+    {
+        let sc = &mut a.scratch;
+        sc.warn_title = title.to_string();
+        sc.warn_message = message.to_string();
+        sc.warn_ok_only = ok_only;
+        sc.warn_custom = if custom.is_empty() { i18n::L.ok.into() } else { custom.to_string() };
+    }
     a.warning_action = action;
     a.warning_result = None;
     let hwnd = &mut a.hwnd_warning as *mut HWND;
@@ -571,8 +607,10 @@ pub fn show_warning(title: &str, message: &str, ok_only: bool, custom: &str, act
 }
 
 pub fn layout_warning(ctx: &mut WindowCtx, w: i32, _h: i32) {
-    let (title, message, ok_only, custom) = unsafe {
-        (WARN_TITLE.clone(), WARN_MESSAGE.clone(), WARN_OK_ONLY, WARN_CUSTOM.clone())
+    let (title, message, ok_only, custom) = {
+        let a = app::app();
+        let sc = &a.scratch;
+        (sc.warn_title.clone(), sc.warn_message.clone(), sc.warn_ok_only, sc.warn_custom.clone())
     };
     ctx.title = title;
     ctx.ui.clear();

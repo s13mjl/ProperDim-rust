@@ -30,10 +30,13 @@ pub type WNDPROC = Option<unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) 
 pub const NULL: isize = 0;
 pub const TRUE: i32 = 1;
 pub const FALSE: i32 = 0;
+#[allow(dead_code)]
 pub const INVALID_HANDLE_VALUE: isize = -1;
 
 // ---- 窗口 / 消息 ----
+#[allow(dead_code)]
 pub const WM_CREATE: UINT = 0x0001;
+#[allow(dead_code)]
 pub const WM_DESTROY: UINT = 0x0002;
 pub const WM_NCDESTROY: UINT = 0x0082;
 pub const WM_SIZE: UINT = 0x0005;
@@ -47,19 +50,24 @@ pub const WM_SETTINGCHANGE: UINT = 0x001A;
 pub const WM_SETICON: UINT = 0x0080;
 pub const ICON_SMALL: usize = 0;
 pub const ICON_BIG: usize = 1;
+#[allow(dead_code)]
 pub const WM_FONTCHANGE: UINT = 0x001D;
 pub const WM_KEYDOWN: UINT = 0x0100;
 pub const WM_KEYUP: UINT = 0x0101;
 pub const WM_CHAR: UINT = 0x0102;
 pub const WM_SYSKEYDOWN: UINT = 0x0104;
+#[allow(dead_code)]
 pub const WM_COMMAND: UINT = 0x0111;
 pub const WM_TIMER: UINT = 0x0113;
+#[allow(dead_code)]
 pub const WM_HSCROLL: UINT = 0x0114;
+#[allow(dead_code)]
 pub const WM_VSCROLL: UINT = 0x0115;
 pub const WM_MOUSEMOVE: UINT = 0x0200;
 pub const WM_LBUTTONDOWN: UINT = 0x0201;
 pub const WM_LBUTTONUP: UINT = 0x0202;
 pub const WM_LBUTTONDBLCLK: UINT = 0x0203;
+#[allow(dead_code)]
 pub const WM_RBUTTONUP: UINT = 0x0205;
 pub const WM_MOUSEWHEEL: UINT = 0x020A;
 pub const WM_DISPLAYCHANGE: UINT = 0x007E;
@@ -67,35 +75,49 @@ pub const WM_HOTKEY: UINT = 0x0312;
 pub const WM_POWERBROADCAST: UINT = 0x0218;
 pub const WM_WTSSESSION_CHANGE: UINT = 0x02B1;
 pub const WM_DPICHANGED: UINT = 0x02E0;
+#[allow(dead_code)]
 pub const WM_WINDOWPOSCHANGED: UINT = 0x0047;
 pub const WM_ACTIVATE: UINT = 0x0006;
+#[allow(dead_code)]
 pub const WM_SETFOCUS: UINT = 0x0007;
+#[allow(dead_code)]
 pub const WM_KILLFOCUS: UINT = 0x0008;
 pub const WM_NCHITTEST: UINT = 0x0084;
+#[allow(dead_code)]
 pub const WM_NCLBUTTONDOWN: UINT = 0x00A1;
 pub const WM_GETMINMAXINFO: UINT = 0x0024;
 pub const WM_APP: UINT = 0x8000;
+#[allow(dead_code)]
 pub const WM_USER: UINT = 0x0400;
 pub const WM_APP_TRAY: UINT = WM_APP + 1;
+#[allow(dead_code)]
 pub const WM_APP_APPLY: UINT = WM_APP + 2;
 
+#[allow(dead_code)]
 pub const WS_OVERLAPPED: u32 = 0x00000000;
 pub const WS_POPUP: u32 = 0x80000000;
+#[allow(dead_code)]
 pub const WS_CHILD: u32 = 0x40000000;
 pub const WS_VISIBLE: u32 = 0x10000000;
+#[allow(dead_code)]
 pub const WS_CAPTION: u32 = 0x00C00000;
 pub const WS_SYSMENU: u32 = 0x00080000;
+#[allow(dead_code)]
 pub const WS_THICKFRAME: u32 = 0x00040000;
 pub const WS_MINIMIZEBOX: u32 = 0x00020000;
+#[allow(dead_code)]
 pub const WS_MAXIMIZEBOX: u32 = 0x00010000;
 pub const WS_EX_TOOLWINDOW: u32 = 0x00000080;
+#[allow(dead_code)]
 pub const WS_EX_LAYERED: u32 = 0x00080000;
 pub const WS_EX_TRANSPARENT: u32 = 0x00000020;
+#[allow(dead_code)]
 pub const WS_EX_NOACTIVATE: u32 = 0x08000000;
 pub const WS_EX_TOPMOST: u32 = 0x00000008;
 
 pub const SW_HIDE: i32 = 0;
 pub const SW_SHOW: i32 = 5;
+#[allow(dead_code)]
 pub const SW_SHOWNA: i32 = 8;
 pub const SW_MINIMIZE: i32 = 6;
 pub const SWP_NOSIZE: u32 = 0x0001;
@@ -106,7 +128,9 @@ pub const HWND_TOPMOST: HWND = -1;
 pub const HWND_TOP: HWND = 0;
 
 pub const GWLP_USERDATA: i32 = -21;
+#[allow(dead_code)]
 pub const GWL_STYLE: i32 = -16;
+#[allow(dead_code)]
 pub const GWL_EXSTYLE: i32 = -20;
 
 pub const VK_RETURN: i32 = 0x0D;
@@ -117,6 +141,7 @@ pub const VK_UP: i32 = 0x26;
 pub const VK_RIGHT: i32 = 0x27;
 pub const VK_DOWN: i32 = 0x28;
 pub const VK_ESCAPE: i32 = 0x1B;
+#[allow(dead_code)]
 pub const VK_DELETE: i32 = 0x2E;
 pub const VK_F10: i32 = 0x79;
 pub const VK_APPS: i32 = 0x5D;
@@ -126,16 +151,22 @@ pub const VK_MENU: i32 = 0x12;
 pub const VK_LWIN: i32 = 0x5B;
 pub const VK_RWIN: i32 = 0x5C;
 
+#[allow(dead_code)]
 pub const MK_LBUTTON: usize = 0x0001;
+#[allow(dead_code)]
 pub const MK_RBUTTON: usize = 0x0002;
+#[allow(dead_code)]
 pub const MK_SHIFT: usize = 0x0004;
+#[allow(dead_code)]
 pub const MK_CONTROL: usize = 0x0008;
 
 pub const HTCLIENT: LRESULT = 1;
 pub const HTCAPTION: LRESULT = 2;
 pub const HTBOTTOMRIGHT: LRESULT = 17;
 
+#[allow(dead_code)]
 pub const IDOK: i32 = 1;
+#[allow(dead_code)]
 pub const IDCANCEL: i32 = 2;
 
 pub const SM_CXSCREEN: i32 = 0;
@@ -144,6 +175,7 @@ pub const SM_XVIRTUALSCREEN: i32 = 76;
 pub const SM_YVIRTUALSCREEN: i32 = 77;
 pub const SM_CXVIRTUALSCREEN: i32 = 78;
 pub const SM_CYVIRTUALSCREEN: i32 = 79;
+#[allow(dead_code)]
 pub const SM_CYCAPTION: i32 = 4;
 pub const MONITORINFOF_PRIMARY: u32 = 0x00000001;
 pub const MONITOR_DEFAULTTONEAREST: u32 = 0x00000002;
@@ -157,28 +189,38 @@ pub const HOTKEY_ID_UP: i32 = 1;
 pub const HOTKEY_ID_DOWN: i32 = 2;
 
 pub const IMAGE_ICON: u32 = 1;
+#[allow(dead_code)]
 pub const LR_LOADFROMFILE: u32 = 0x0010;
+#[allow(dead_code)]
 pub const LR_DEFAULTSIZE: u32 = 0x0040;
+#[allow(dead_code)]
 pub const IDI_APPLICATION: *const u16 = 32512 as *const u16;
 pub const IDC_ARROW: *const u16 = 32512 as *const u16;
+#[allow(dead_code)]
 pub const IDC_HAND: *const u16 = 32649 as *const u16;
+#[allow(dead_code)]
 pub const IDC_SIZENWSE: *const u16 = 32642 as *const u16;
 
 // ---- GDI ----
 pub const PS_DOT: i32 = 2;
 pub const PS_SOLID: i32 = 0;
 pub const TRANSPARENT: i32 = 1;
+#[allow(dead_code)]
 pub const OPAQUE: i32 = 2;
 pub const SRCCOPY: u32 = 0x00CC0020;
 pub const DT_LEFT: u32 = 0x00000000;
 pub const DT_CENTER: u32 = 0x00000001;
 pub const DT_RIGHT: u32 = 0x00000002;
+#[allow(dead_code)]
 pub const DT_TOP: u32 = 0x00000000;
 pub const DT_VCENTER: u32 = 0x00000004;
+#[allow(dead_code)]
 pub const DT_BOTTOM: u32 = 0x00000008;
 pub const DT_SINGLELINE: u32 = 0x00000020;
 pub const DT_WORDBREAK: u32 = 0x00000010;
+#[allow(dead_code)]
 pub const DT_CALCRECT: u32 = 0x00000400;
+#[allow(dead_code)]
 pub const DT_NOCLIP: u32 = 0x00000100;
 pub const DT_NOPREFIX: u32 = 0x00000800;
 pub const FW_NORMAL: i32 = 400;
@@ -189,34 +231,44 @@ pub const CLIP_DEFAULT_PRECIS: u32 = 0;
 pub const CLEARTYPE_QUALITY: u32 = 5;
 pub const DEFAULT_PITCH: u32 = 0;
 pub const FF_DONTCARE: u32 = 0;
+#[allow(dead_code)]
 pub const RGN_AND: i32 = 1;
+#[allow(dead_code)]
 pub const RGN_COPY: i32 = 5;
 
 // ---- 托盘 / 菜单 ----
 pub const NIF_MESSAGE: u32 = 0x00000001;
 pub const NIF_ICON: u32 = 0x00000002;
 pub const NIF_TIP: u32 = 0x00000004;
+#[allow(dead_code)]
 pub const NIF_STATE: u32 = 0x00000008;
+#[allow(dead_code)]
 pub const NIF_INFO: u32 = 0x00000010;
 pub const NIF_GUID: u32 = 0x00000020;
 pub const NIM_ADD: u32 = 0x00000000;
 pub const NIM_MODIFY: u32 = 0x00000001;
 pub const NIM_DELETE: u32 = 0x00000002;
 pub const NIM_SETVERSION: u32 = 0x00000004;
+#[allow(dead_code)]
 pub const NOTIFYICON_VERSION_4: u32 = 4;
 
 pub const MF_STRING: u32 = 0x00000000;
 pub const MF_SEPARATOR: u32 = 0x00000800;
+#[allow(dead_code)]
 pub const MF_GRAYED: u32 = 0x00000001;
+#[allow(dead_code)]
 pub const MF_POPUP: u32 = 0x00000010;
+#[allow(dead_code)]
 pub const TPM_LEFTALIGN: u32 = 0x0000;
 pub const TPM_RIGHTALIGN: u32 = 0x0008;
+#[allow(dead_code)]
 pub const TPM_LEFTBUTTON: u32 = 0x0000;
 pub const TPM_RIGHTBUTTON: u32 = 0x0002;
 pub const TPM_RETURNCMD: u32 = 0x0100;
 pub const TPM_NONOTIFY: u32 = 0x0080;
 
 pub const SW_SHOWNORMAL: i32 = 1;
+#[allow(dead_code)]
 pub const GWL_WNDPROC: i32 = -4;
 
 // ---- 结构体 ----
@@ -357,6 +409,7 @@ pub struct MINMAXINFO {
 
 // ---- user32 ----
 #[link(name = "user32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn RegisterClassW(lpWndClass: *const WNDCLASSW) -> ATOM;
     pub fn CreateWindowExW(dwExStyle: u32, lpClassName: *const u16, lpWindowName: *const u16,
@@ -434,6 +487,7 @@ extern "system" {
 
 // ---- gdi32 ----
 #[link(name = "gdi32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
     pub fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
@@ -466,6 +520,7 @@ extern "system" {
 
 // ---- kernel32 ----
 #[link(name = "kernel32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn GetModuleHandleW(lpModuleName: *const u16) -> HINSTANCE;
     pub fn CreateMutexW(lpMutexAttributes: *const c_void, bInitialOwner: BOOL, lpName: *const u16) -> HANDLE;
@@ -490,6 +545,7 @@ pub const KEY_SET_VALUE: u32 = 0x0002;
 pub const REG_SZ: u32 = 1;
 
 #[link(name = "advapi32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn RegOpenKeyExW(hKey: isize, lpSubKey: *const u16, ulOptions: u32, samDesired: u32, phkResult: *mut isize) -> i32;
     pub fn RegSetValueExW(hKey: isize, lpValueName: *const u16, reserved: u32, dwType: u32, lpData: *const u8, cbData: u32) -> i32;
@@ -500,6 +556,7 @@ extern "system" {
 
 // ---- shell32 ----
 #[link(name = "shell32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *mut NOTIFYICONDATAW) -> BOOL;
     pub fn ShellExecuteW(hwnd: HWND, lpOperation: *const u16, lpFile: *const u16,
@@ -562,6 +619,7 @@ pub const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 pub const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
 pub const PBT_APMRESUMESUSPEND: usize = 0x7;
 pub const PBT_APMSUSPEND: usize = 0x4;
+#[allow(dead_code)]
 pub const SPI_GETDROPSHADOW: u32 = 0x1024;
 pub const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
@@ -570,6 +628,7 @@ pub const MDT_EFFECTIVE_DPI: i32 = 0;
 pub const DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME: u32 = 1;
 pub const DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME: u32 = 2;
 pub const DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO: u32 = 9;
+#[allow(dead_code)]
 pub const ERROR_SUCCESS: i32 = 0;
 
 #[repr(C)]
@@ -653,6 +712,7 @@ pub struct MSLLHOOKSTRUCT {
 }
 
 #[link(name = "user32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn SetWindowsHookExW(id_hook: i32, lpfn: *const c_void, h_mod: HINSTANCE, thread_id: u32) -> isize;
     pub fn UnhookWindowsHookEx(hhk: isize) -> BOOL;
@@ -668,6 +728,7 @@ extern "system" {
 }
 
 #[link(name = "shell32")]
+#[allow(dead_code)]
 extern "system" {
     pub fn Shell_NotifyIconGetRect(id: *const NOTIFYICONIDENTIFIER, rect: *mut RECT) -> i32;
     pub fn ExtractIconExW(szFileName: *const u16, nIconIndex: i32,
@@ -788,6 +849,7 @@ pub fn apps_use_dark_theme() -> bool {
 pub const PM_REMOVE: u32 = 0x0001;
 pub const QS_ALLINPUT: u32 = 0x04FF;
 pub const MWMO_INPUTAVAILABLE: u32 = 0x0004;
+#[allow(dead_code)]
 pub const WAIT_TIMEOUT: u32 = 0x0102;
 pub const INFINITE: u32 = 0xFFFF_FFFF;
 pub const WM_QUIT: UINT = 0x0012;
@@ -814,6 +876,9 @@ pub fn loword(v: usize) -> i32 { (v & 0xFFFF) as u16 as i32 }
 pub fn hiword(v: usize) -> i32 { ((v >> 16) & 0xFFFF) as u16 as i32 }
 pub fn lparam_x(v: LPARAM) -> i32 { (v & 0xFFFF) as u16 as i16 as i32 }
 pub fn lparam_y(v: LPARAM) -> i32 { ((v >> 16) & 0xFFFF) as u16 as i16 as i32 }
+/// SAFETY: `p` 要么为空，要么指向以 0 结尾、最多 4096 个 u16 的合法缓冲区
+/// （只由 Win32 返回的字符串指针或本模块的 `wide()` 缓冲区传入）。
+#[allow(dead_code)]
 pub fn from_wide(p: *const u16) -> String {
     if p.is_null() { return String::new(); }
     let mut n = 0usize;

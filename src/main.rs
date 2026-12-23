@@ -1,6 +1,6 @@
 //! ProperDim 1.5.0 — Rust + 纯 Win32/GDI + 原生菜单 1:1 移植版入口。
 //! 对应 `App.xaml.cs::OnStartup` / `MainWindow` 的启动流程与消息循环。
-#![allow(static_mut_refs)]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![windows_subsystem = "windows"]
 
 mod app;
@@ -94,7 +94,7 @@ fn main() {
         let mut app_stub = App {
             settings: config::load(),
             backend: backend::create_backend(demo),
-            demo, icon, icon_large: NULL, scale: 1.0, instance,
+            icon, icon_large: NULL, scale: 1.0, instance,
             hwnd_controller: NULL, hwnd_panel: NULL, hwnd_tray_menu: NULL,
             hwnd_schedule: NULL, hwnd_min: NULL, hwnd_info: NULL, hwnd_warning: NULL,
             current_brightness: 1.0, last_hardware: 1.0, locked_hardware: 1.0,
@@ -108,6 +108,7 @@ fn main() {
             anim_updating: false,
             monitors: Vec::new(), tray_added: false,
             extra: extra_apis, hook: NULL, wts_registered: false, modal_depth: 0,
+            scratch: ui::dialogs::DialogScratch::default(),
         };
         app_stub.current_brightness = app_stub.settings.last_opacity;
         app::init(app_stub);

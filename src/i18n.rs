@@ -3,7 +3,6 @@
 //! 默认构建英文版（`ProperDim.exe`）；`cargo build --release --features zh`
 //! 得到简体中文版（`ProperDim-zh-CN.exe`）。代码里只写 `i18n::L.xxx`，
 //! 新增或修改一条文案只需改这一张表。
-#![allow(dead_code)]
 
 pub struct Strings {
     pub zh: bool,
@@ -15,7 +14,9 @@ pub struct Strings {
 
     // ---- main.rs ----
     pub startup_error_controller: &'static str,
+    #[allow(dead_code)]
     pub startup_error_mutex: &'static str,
+    #[allow(dead_code)]
     pub help_text: &'static str,
 
     // ---- app.rs ----
@@ -94,6 +95,7 @@ pub struct Strings {
     pub warn_no: &'static str,
 }
 
+#[allow(dead_code)]
 pub const EN: Strings = Strings {
     zh: false,
     font_face: "Segoe UI",
@@ -174,6 +176,7 @@ pub const EN: Strings = Strings {
     warn_no: "It's not",
 };
 
+#[allow(dead_code)]
 pub const ZH: Strings = Strings {
     zh: true,
     font_face: "Microsoft YaHei UI",

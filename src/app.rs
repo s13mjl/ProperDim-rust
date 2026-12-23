@@ -1,13 +1,13 @@
 //! 对应 `App.xaml.cs` + `MainWindow.xaml.cs` 的应用级状态机：
 //! 单实例、启动流程、托盘、原生菜单、定时器、亮度动画、计划调度、崩溃恢复。
-#![allow(dead_code, static_mut_refs)]
 
 use crate::backend::{Backend, MonitorInfo};
 use crate::config::{self, AppSettings, DimSchedule};
 use crate::native::*;
 use crate::ui;
-use crate::ui::dialogs::WarningAction;
+use crate::ui::dialogs::{DialogScratch, WarningAction};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 static ICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 /// 对应 C# csproj 的 `Content Include="ProperDim_README.txt" CopyToOutputDirectory=Always`。
@@ -21,7 +21,6 @@ pub const TIMER_SCHEDULE: usize = 1;
 pub const TIMER_SAVE: usize = 2;
 pub const TIMER_DEBOUNCE: usize = 3;
 pub const TIMER_WATCHDOG: usize = 4;
-pub const TIMER_ANIM: usize = 5;
 pub const TIMER_SESSION_UNLOCK: usize = 6;
 pub const TIMER_POWER_RESUME: usize = 7;
 
@@ -33,7 +32,6 @@ pub const MENU_EXIT: usize = 1004;
 pub struct App {
     pub settings: AppSettings,
     pub backend: Box<dyn Backend>,
-    pub demo: bool,
     pub icon: HICON,
     /// 大尺寸图标（对应 AppInfoWindow 里 65×65 的 Image）。
     pub icon_large: HICON,
@@ -74,6 +72,8 @@ pub struct App {
     pub wts_registered: bool,
     /// 模态对话框嵌套计数（对应 ShowDialog）：>0 时禁用主控制面板。
     pub modal_depth: u32,
+    /// 对话框暂时状态（原 dialogs.rs 里的 11 个 static mut，窗口关闭后由下次打开覆盖）。
+    pub scratch: DialogScratch,
 }
 
 #[derive(Default)]
@@ -89,9 +89,14 @@ pub struct AnimState {
     pub ignore_minimum: bool,
 }
 
-static mut APP: *mut App = std::ptr::null_mut();
+/// 全局 App 指针。只有 UI 线程会读写它，但 panic 钩子可能从 gamma worker 线程访问
+/// （判空 + emergency_reset），所以用 AtomicPtr 而不是 static mut / thread_local。
+static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
 
-pub fn init(a: App) { unsafe { APP = Box::into_raw(Box::new(a)); } }
+pub fn init(a: App) {
+    let old = APP.swap(Box::into_raw(Box::new(a)), Ordering::AcqRel);
+    if !old.is_null() { unsafe { drop(Box::from_raw(old)); } }
+}
 
 /// 全局状态的短生命周期句柄。借用只在字段访问期间产生，
 /// 避免旧实现里 `app()` 返回 `&'static mut App` 导致的多重可变别名 UB。
@@ -99,14 +104,14 @@ pub struct AppRef { _marker: std::marker::PhantomData<&'static mut App> }
 
 impl std::ops::Deref for AppRef {
     type Target = App;
-    fn deref(&self) -> &App { unsafe { &*APP } }
+    fn deref(&self) -> &App { unsafe { &*APP.load(Ordering::Acquire) } }
 }
 impl std::ops::DerefMut for AppRef {
-    fn deref_mut(&mut self) -> &mut App { unsafe { &mut *APP } }
+    fn deref_mut(&mut self) -> &mut App { unsafe { &mut *APP.load(Ordering::Acquire) } }
 }
 
 pub fn app() -> AppRef { AppRef { _marker: std::marker::PhantomData } }
-pub fn has_app() -> bool { unsafe { !APP.is_null() } }
+pub fn has_app() -> bool { !APP.load(Ordering::Acquire).is_null() }
 
 pub fn now_ms() -> u64 { unsafe { GetTickCount64() } }
 
@@ -747,7 +752,7 @@ pub fn handle_timer(id: usize) {
             apply_brightness(v, false, false, 0, false);
         }
         TIMER_WATCHDOG => app().backend.watchdog_tick(),
-        // TIMER_ANIM 不再使用：动画由消息循环驱动
+        // 动画不再使用 WM_TIMER 驱动（由消息循环按 QPC 截止时间驱动），ID 5 已废弃
         TIMER_SESSION_UNLOCK => {
             let mut a = app();
             unsafe { KillTimer(a.hwnd_controller, TIMER_SESSION_UNLOCK); }
@@ -894,7 +899,11 @@ pub fn check_and_close_overflow() {
 }
 
 /// 1:1 对应 `TrayMenuWindow.HookCallback`：QuickDim 显示时全局滚轮调亮度并吞掉消息。
+///
+/// SAFETY: `WH_MOUSE_LL` 钩子收到 `WM_MOUSEWHEEL` 时系统保证 `lparam` 指向有效的
+/// `MSLLHOOKSTRUCT`，且回调在设置钩子的线程上同步执行，与 UI 线程共享同一份 App 状态。
 pub unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
     if code >= HC_ACTION && wparam == WM_MOUSEWHEEL_HOOK as usize {
         let hs = &*(lparam as *const MSLLHOOKSTRUCT);
         let delta = ((hs.mouse_data >> 16) & 0xFFFF) as u16 as i16 as i32;
@@ -918,6 +927,7 @@ pub unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPAR
     }
     let h = app().hook;
     CallNextHookEx(h, code, wparam, lparam)
+    }
 }
 pub fn install_mouse_hook() {
     let mut a = app();
@@ -996,7 +1006,7 @@ mod tests {
         let a = App {
             settings: AppSettings::default(),
             backend: Box::new(StubBackend::new()),
-            demo: true, icon: NULL, icon_large: NULL, scale: 1.0, instance: NULL,
+            icon: NULL, icon_large: NULL, scale: 1.0, instance: NULL,
             hwnd_controller: NULL, hwnd_panel: NULL, hwnd_tray_menu: NULL,
             hwnd_schedule: NULL, hwnd_min: NULL, hwnd_info: NULL, hwnd_warning: NULL,
             current_brightness: 1.0, last_hardware: 1.0, locked_hardware: 1.0,
@@ -1009,6 +1019,7 @@ mod tests {
             monitors: Vec::new(), tray_added: false,
             extra: ExtraApis::none(),
             hook: NULL, wts_registered: false, modal_depth: 0,
+            scratch: DialogScratch::default(),
         };
         init(a);
     }

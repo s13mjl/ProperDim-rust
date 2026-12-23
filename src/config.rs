@@ -1,7 +1,6 @@
 //! 1:1 对应 `ConfigManager.cs` / `AppSettings` / `DimSchedule.cs`。
 //! 自带极小 JSON 解析/序列化器，保持与 System.Text.Json 相同的字段名与值格式，
 //! 因此可直接读取原 C# 版生成的 settings.json。
-#![allow(dead_code)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

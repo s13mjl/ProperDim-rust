@@ -1,6 +1,6 @@
 //! 窗口框架：统一窗口类、WndProc 分发、双缓冲绘制、标题栏拖动、消息路由。
 //! 对应 C# 里 `Window` / `WindowChrome` / `Dispatcher` 提供的公共行为。
-#![allow(dead_code, static_mut_refs)]
+#![allow(dead_code)]
 
 pub mod dialogs;
 pub mod panels;
@@ -41,6 +41,8 @@ pub struct WindowCtx {
     pub drag_tick: u64,
     /// 本窗口所在显示器的缩放比（逻辑像素 → 物理像素）。Per-Monitor V2 下每个窗口各自一份。
     pub scale: f64,
+    /// 控制面板当前 Tab（原 panels.rs 的 static mut CURRENT_TAB）。
+    pub tab: u32,
 }
 
 impl WindowCtx {
@@ -50,6 +52,7 @@ impl WindowCtx {
             bg: c::BG, min_w: 0, min_h: 0, resizable: false, hide_on_deactivate: false,
             win_style: WS_POPUP, max_w: 0, max_h: 0, drag_tick: 0,
             scale: app::app().scale,
+            tab: 0,
         }
     }
     pub fn px(&self, v: i32) -> i32 { s_at(v, self.scale) }
@@ -127,6 +130,7 @@ pub fn create_window(
     hwnd
 }
 
+/// SAFETY: `hwnd` 必须是本进程创建的窗口；非本模块创建的窗口返回 0（由调用方按空指针处理）。
 pub fn get_ctx(hwnd: HWND) -> *mut WindowCtx {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx }
 }
@@ -136,7 +140,13 @@ pub fn refresh(hwnd: HWND) {
 }
 
 /// 统一窗口过程：所有窗口共用，按 kind 把事件交给对应模块。
+///
+/// SAFETY: 所有消息都来自系统；`lparam` 中声明的指针类型只在对应消息语义下解引用
+/// （如 WM_DPICHANGED 的 RECT*、WM_GETMINMAXINFO 的 MINMAXINFO*）。
+/// `get_ctx` 指向的 WindowCtx 在 create_window 里堆分配，窗口销毁时在 WM_NCDESTROY 释放，
+/// 消息只在该窗口存活期间派发到这里。
 pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
     let p = get_ctx(hwnd);
     if p.is_null() { return DefWindowProcW(hwnd, msg, wparam, lparam); }
 
@@ -303,7 +313,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             }
             // 对应 WPF 的 Tab 焦点遍历
             if msg == WM_KEYDOWN && vk == VK_TAB {
-                let back = unsafe { GetAsyncKeyState(VK_SHIFT) != 0 };
+                let back = GetAsyncKeyState(VK_SHIFT) != 0;
                 ctx.ui.focus_next(back);
                 // 焦点框是画出来的，切换焦点后必须重绘
                 InvalidateRect(hwnd, std::ptr::null(), FALSE);
@@ -433,7 +443,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             // 最小化时 Windows 会把窗口挪到 (-32000,-32000)，必须跳过，
             // 否则这个屏幕外坐标会被保存，下次启动位置校验失败、状态错乱。
             if ctx.kind == WindowKind::ControlPanel
-                && unsafe { IsIconic(hwnd) } == 0 {
+                && IsIconic(hwnd) == 0 {
                 let mut r = RECT::default();
                 GetWindowRect(hwnd, &mut r);
                 if r.left > -30_000 && r.top > -30_000 {
@@ -460,6 +470,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             return 0;
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
     }
 }
 
