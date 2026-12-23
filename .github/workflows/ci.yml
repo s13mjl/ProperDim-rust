@@ -8,11 +8,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build (release)
+      - name: Build (release, English)
         run: cargo build --release --offline
 
-      - name: Test
+      - name: Build (release, zh-CN feature)
+        run: cargo build --release --offline --features zh
+
+      - name: Test (English)
         run: cargo test --offline
+
+      - name: Test (zh-CN feature)
+        run: cargo test --offline --features zh
 
       # clippy 暂时只做提示，不阻断合并：存量告警按月清理，先压掉命名风格噪音
       - name: Clippy (advisory)

@@ -6,6 +6,7 @@
 mod app;
 mod backend;
 mod config;
+mod i18n;
 mod native;
 mod theme;
 mod ui;
@@ -120,7 +121,7 @@ fn main() {
         WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT, controller_ctx, false);
     if controller == NULL {
         unsafe {
-            let t = wide("Startup Error: failed to create controller window");
+            let t = wide(i18n::L.startup_error_controller);
             let c = wide("ProperDim");
             MessageBoxW(NULL, t.as_ptr(), c.as_ptr(), 0x10);
             drop(time_period);

@@ -11,7 +11,11 @@ use std::ffi::c_void;
 
 static ICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 /// 对应 C# csproj 的 `Content Include="ProperDim_README.txt" CopyToOutputDirectory=Always`。
+/// 英文版与中文版各自内嵌对应语言的用户指南。
+#[cfg(feature = "zh")]
 static README_TXT: &[u8] = include_bytes!("../ProperDim_README.txt");
+#[cfg(not(feature = "zh"))]
+static README_TXT: &[u8] = include_bytes!("../ProperDim_README.en.txt");
 
 pub const TIMER_SCHEDULE: usize = 1;
 pub const TIMER_SAVE: usize = 2;
@@ -175,7 +179,7 @@ pub fn tray_tip(hwnd: HWND, text: &str) {
 }
 pub fn set_tooltip_brightness() {
     let a = app();
-    tray_tip(a.hwnd_controller, &format!("亮度：{}%", (a.current_brightness * 100.0).round() as i32));
+    tray_tip(a.hwnd_controller, &crate::i18n::L.brightness_tip((a.current_brightness * 100.0).round() as i32));
 }
 
 /// 原生 Win32 弹出菜单（对应 C# 右键菜单中的常规项；QuickDim 滑块另用自绘窗口）。
@@ -185,11 +189,12 @@ pub fn show_native_menu(hwnd: HWND) {
         GetCursorPos(&mut pt);
         let m = CreatePopupMenu();
         if m == NULL { return; }
+        let l = crate::i18n::L;
         let items: [(usize, &str); 4] = [
-            (MENU_CONTROLS, "控制面板"),
-            (MENU_QUICKDIM, "快速调光"),
-            (MENU_INFO, "关于..."),
-            (MENU_EXIT, "退出"),
+            (MENU_CONTROLS, l.menu_controls),
+            (MENU_QUICKDIM, l.menu_quickdim),
+            (MENU_INFO, l.menu_info),
+            (MENU_EXIT, l.menu_exit),
         ];
         for (i, &(id, label)) in items.iter().enumerate() {
             if i == 3 {
@@ -629,24 +634,25 @@ pub fn bench() {
         let _ = writeln!(out, "{:<30} avg {:>7.3}  max {:>7.3}", name, sum / n as f64, max);
     }
 
-    let _ = writeln!(out, "=== 每次调用耗时（{} 次，单位 ms）===", n);
+    let l = crate::i18n::L;
+    let _ = writeln!(out, "{}", l.bench_header(n));
 
     // A. 后端：逻辑→硬件 + gamma LUT + Magnification
-    time_it(&mut out, "apply_brightness(后端)", n, |i| {
+    time_it(&mut out, l.bench_apply_name(), n, |i| {
         let mut a = app();
         let g = a.settings.global_minimum;
         let v = if i % 2 == 0 { 0.600 } else { 0.605 };
         a.backend.apply_brightness(v, g, false);
     });
     // A2. 同值（走 0.001 早退，不写硬件）→ 与 A 的差值就是 SetDeviceGammaRamp 本身
-    time_it(&mut out, "apply_brightness(同值早退)", n, |_| {
+    time_it(&mut out, l.bench_apply_same_name(), n, |_| {
         let mut a = app();
         let g = a.settings.global_minimum;
         let v = 0.600;
         a.backend.apply_brightness(v, g, false);
     });
     // A3. 低于 50%（会走 MagSetFullscreenColorEffect）
-    time_it(&mut out, "apply_brightness(<50%,含放大)", 50, |i| {
+    time_it(&mut out, l.bench_apply_low_name(), 50, |i| {
         let mut a = app();
         let g = a.settings.global_minimum;
         let v = if i % 2 == 0 { 0.400 } else { 0.405 };
@@ -655,12 +661,12 @@ pub fn bench() {
     // B. 托盘 ToolTip（Shell_NotifyIcon NIM_MODIFY）
     time_it(&mut out, "tray ToolTip(NIM_MODIFY)", n, |i| {
         let a = app();
-        tray_tip(a.hwnd_controller, &format!("Brightness: {}%", 60 + (i % 2)));
+        tray_tip(a.hwnd_controller, &l.brightness_tip((60 + (i % 2)) as i32));
     });
     // C. 面板整窗重绘（Invalidate + UpdateWindow 强制同步 WM_PAINT）
     let panel = app().hwnd_panel;
     if panel != NULL {
-        time_it(&mut out, "panel 整窗重绘", n, |_| unsafe {
+        time_it(&mut out, l.bench_panel_repaint_name(), n, |_| unsafe {
             InvalidateRect(panel, std::ptr::null(), TRUE);
             UpdateWindow(panel);
         });
@@ -698,8 +704,7 @@ pub fn bench() {
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let _ = writeln!(out, "
-=== 动画帧（400ms，共 {} 帧）===", stamps.len());
+    let _ = writeln!(out, "{}", l.bench_anim_header(stamps.len()));
     let mut deltas: Vec<u64> = stamps.windows(2).map(|w| w[1] - w[0]).collect();
     if !deltas.is_empty() {
         let show = deltas.iter().take(40).cloned().collect::<Vec<_>>();
@@ -707,9 +712,8 @@ pub fn bench() {
         let avg: f64 = deltas.iter().sum::<u64>() as f64 / deltas.len() as f64;
         let p50 = deltas[deltas.len() / 2];
         let p95 = deltas[((deltas.len() as f64) * 0.95) as usize % deltas.len()];
-        let _ = writeln!(out, "帧间隔 ms: avg {:.1}  p50 {}  p95 {}  max {}",
-            avg, p50, p95, deltas[deltas.len() - 1]);
-        let _ = writeln!(out, "前 40 帧: {:?}", show);
+        let _ = writeln!(out, "{}", l.bench_frame_stats(avg, p50, p95, deltas[deltas.len() - 1]));
+        let _ = writeln!(out, "{}", l.bench_first_frames(&show));
     }
 
     let path = readme_path().parent().map(|p| p.join("bench.txt"))
@@ -787,8 +791,9 @@ pub fn open_url(url: &str) {
     let r = unsafe { ShellExecuteW(NULL, op.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
     // 对应 Hyperlink_RequestNavigate 的失败提示
     if (r as isize) <= 32 {
-        ui::dialogs::show_warning("错误", &format!("无法打开链接：{}", url),
-            true, "OK", WarningAction::None);
+        let l = crate::i18n::L;
+        ui::dialogs::show_warning(l.error_title, &l.open_link_failed(url),
+            true, l.ok, WarningAction::None);
     }
 }
 

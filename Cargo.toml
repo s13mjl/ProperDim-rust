@@ -6,6 +6,11 @@ authors = ["Kevin Stanislawski (original C#)", "s13mjl (Rust port)"]
 description = "Rust + pure Win32/GDI port of ProperDim — a Windows screen dimmer"
 license = "GPL-3.0-or-later"
 
+[features]
+default = []
+# 简体中文界面（原 zh-CN 分支）；不开启则为英文界面
+zh = []
+
 [[bin]]
 name = "ProperDim"
 path = "src/main.rs"
