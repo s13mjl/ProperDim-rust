@@ -31,6 +31,33 @@ impl Drop for TimePeriodGuard {
     }
 }
 
+/// 命令行开关。只做精确匹配（忽略大小写），绝不对参数做子串搜索：
+/// `std::env::args()` 的第 0 项是 exe 自身路径，路径里带 `reset` / `presets`
+/// 曾导致每次启动都被当成 `--reset` 而复位退出。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Cli {
+    reset: bool,
+    demo: bool,
+    bench: bool,
+    quickdim: bool,
+    help: bool,
+}
+
+fn parse_cli(args: &[String]) -> Cli {
+    let mut c = Cli::default();
+    for a in args {
+        match a.to_ascii_lowercase().as_str() {
+            "--reset" => c.reset = true,
+            "--demo" => c.demo = true,
+            "--bench" => c.bench = true,
+            "--quickdim" => c.quickdim = true,
+            "--help" | "-h" | "/?" => c.help = true,
+            _ => {}
+        }
+    }
+    c
+}
+
 fn main() {
     // 崩溃日志（对应 App.LogCrash / CrashLogs）
     std::panic::set_hook(Box::new(|info| {
@@ -48,13 +75,21 @@ fn main() {
     }));
 
     let args: Vec<String> = std::env::args().collect();
-    let demo = args.iter().any(|a| a.eq_ignore_ascii_case("--demo"))
+    let cli = parse_cli(&args);
+    if cli.help {
+        unsafe {
+            let t = wide(i18n::L.help_text);
+            let c = wide("ProperDim");
+            MessageBoxW(NULL, t.as_ptr(), c.as_ptr(), 0);
+            ExitProcess(0);
+        }
+    }
+    let demo = cli.demo
         || std::env::var("PROPERDIM_DEMO").map(|v| v == "1").unwrap_or(false);
-    let is_reset = args.iter().any(|a| a.to_lowercase().contains("reset"));
-    let bench = args.iter().any(|a| a.eq_ignore_ascii_case("--bench"));
+    let bench = cli.bench;
 
     // 对应 App.xaml.cs：卸载器 reset 必须在单实例检查之前，否则主程序运行时会被 Mutex 挡掉
-    if is_reset {
+    if cli.reset {
         synchronous_reset();
         unsafe { ExitProcess(0); }
     }
@@ -67,7 +102,25 @@ fn main() {
         SetLastError(0);
         let m = CreateMutexW(std::ptr::null(), FALSE, name.as_ptr());
         let last_error = GetLastError();
-        if m == NULL || last_error == 183 /* ERROR_ALREADY_EXISTS */ {
+        if m == NULL {
+            // 互斥体真的创建失败（权限/资源问题）：明确报错，不和「已存在」混在一起静默退出
+            let t = wide(i18n::L.startup_error_mutex);
+            let c = wide("ProperDim");
+            MessageBoxW(NULL, t.as_ptr(), c.as_ptr(), 0x10);
+            ExitProcess(1);
+        }
+        if last_error == 183 /* ERROR_ALREADY_EXISTS */ {
+            // 已有实例：通知它把控制面板调到前台（面板收进托盘后再点图标不再毫无反应）。
+            // 刚启动的实例可能还没来得及创建控制器窗口，短暂重试几次。
+            let cls = wide(ui::CONTROLLER_CLASS);
+            let mut h = FindWindowW(cls.as_ptr(), std::ptr::null());
+            let mut tries = 0;
+            while h == NULL && tries < 20 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                h = FindWindowW(cls.as_ptr(), std::ptr::null());
+                tries += 1;
+            }
+            if h != NULL { PostMessageW(h, WM_APP_SHOW, 0, 0); }
             ExitProcess(0);
         }
     }
@@ -113,7 +166,7 @@ fn main() {
         };
         app_stub.current_brightness = app_stub.settings.last_opacity;
         app::init(app_stub);
-        ui::register_class("ProperDimRustController")
+        ui::register_class(ui::CONTROLLER_CLASS)
     };
 
     let controller_ctx = ui::WindowCtx::new(WindowKind::Controller, "", false);
@@ -184,7 +237,7 @@ fn main() {
     if app::app().settings.show_on_startup { app::show_control_panel(); }
 
     // 调试开关：直接弹出快速调光面板（托盘点击不方便自动化验证）
-    if args.iter().any(|a| a.eq_ignore_ascii_case("--quickdim")) {
+    if cli.quickdim {
         ui::panels::show_tray_menu();
     }
 
@@ -225,4 +278,33 @@ fn synchronous_reset() {
     b.refresh_monitors();
     b.force_reset();
     b.shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cli(args: &[&str]) -> Cli {
+        let v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        parse_cli(&v)
+    }
+
+    #[test]
+    fn cli_parsing_is_exact_and_never_substring() {
+        assert!(cli(&["ProperDim.exe", "--reset"]).reset);
+        assert!(cli(&["ProperDim.exe", "--RESET"]).reset);
+        // 曾经被 contains("reset") 误伤的真实路径与参数
+        assert!(!cli(&["ProperDim.exe", "--no-reset"]).reset);
+        assert!(!cli(&["C:\\reset\\a.txt"]).reset);
+        assert!(!cli(&["D:\\presets\\ProperDim.exe"]).reset);
+        assert!(!cli(&["D:\\presets\\ProperDim.exe", "--demo"]).reset);
+
+        let c = cli(&["ProperDim.exe", "--demo", "--bench", "--quickdim"]);
+        assert!(c.demo && c.bench && c.quickdim && !c.reset && !c.help);
+        assert!(cli(&["ProperDim.exe", "--help"]).help);
+        assert!(cli(&["ProperDim.exe", "-h"]).help);
+        assert_eq!(cli(&["ProperDim.exe"]), Cli::default());
+        // 未知参数一律忽略，不影响其它开关
+        assert_eq!(cli(&["ProperDim.exe", "--unknown"]), Cli::default());
+    }
 }

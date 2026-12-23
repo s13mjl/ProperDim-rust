@@ -14,9 +14,7 @@ pub struct Strings {
 
     // ---- main.rs ----
     pub startup_error_controller: &'static str,
-    #[allow(dead_code)]
     pub startup_error_mutex: &'static str,
-    #[allow(dead_code)]
     pub help_text: &'static str,
 
     // ---- app.rs ----

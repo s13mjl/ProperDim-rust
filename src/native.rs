@@ -92,6 +92,8 @@ pub const WM_USER: UINT = 0x0400;
 pub const WM_APP_TRAY: UINT = WM_APP + 1;
 #[allow(dead_code)]
 pub const WM_APP_APPLY: UINT = WM_APP + 2;
+/// 第二个实例发给已有实例：唤起控制面板。
+pub const WM_APP_SHOW: UINT = WM_APP + 3;
 
 #[allow(dead_code)]
 pub const WS_OVERLAPPED: u32 = 0x00000000;
@@ -119,6 +121,7 @@ pub const SW_HIDE: i32 = 0;
 pub const SW_SHOW: i32 = 5;
 #[allow(dead_code)]
 pub const SW_SHOWNA: i32 = 8;
+pub const SW_RESTORE: i32 = 9;
 pub const SW_MINIMIZE: i32 = 6;
 pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;

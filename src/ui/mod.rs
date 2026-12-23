@@ -67,6 +67,8 @@ pub fn s_at(v: i32, scale: f64) -> i32 { (v as f64 * scale).round() as i32 }
 pub fn s(v: i32) -> i32 { s_at(v, app::app().scale) }
 
 pub const CLASS_PREFIX: &str = "ProperDimRust";
+/// 隐藏的控制器窗口类名；第二个实例用它 FindWindow 找到已有实例并唤起面板。
+pub const CONTROLLER_CLASS: &str = "ProperDimRustController";
 
 pub fn register_class(name: &str) -> Vec<u16> {
     let cls = wide(name);
@@ -153,6 +155,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
     // 应用级消息：无论哪个窗口收到都路由到 app
     match msg {
         WM_APP_TRAY => { app::handle_tray_msg(lparam); return 0; }
+        WM_APP_SHOW => { app::show_control_panel(); return 0; }
         WM_HOTKEY => { app::on_hotkey(wparam as i32); return 0; }
         WM_TIMER => { app::handle_timer(wparam); return 0; }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => { app::debounce_refresh(); return 0; }

@@ -329,7 +329,8 @@ pub fn show_control_panel() {
         // 否则 ShowWindow 到首次 WM_PAINT 之间会露出未绘制的内容，看起来是闪一下。
         InvalidateRect(h, std::ptr::null(), TRUE);
         UpdateWindow(h);
-        ShowWindow(h, SW_SHOW);
+        // 面板可能在任务栏被最小化（或从任务栏点击唤起），用 SW_RESTORE 还原
+        if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } else { ShowWindow(h, SW_SHOW); }
         SetForegroundWindow(h);
     }
 }
