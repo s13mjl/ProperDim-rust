@@ -862,9 +862,17 @@ pub fn qpc_now() -> i64 {
     unsafe { QueryPerformanceCounter(&mut v); }
     v
 }
+/// QPF 是常量，进程生命周期内不会变化：缓存一次，避免动画期间每帧调用两次系统查询。
+fn qpc_frequency() -> i64 {
+    static QPF: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *QPF.get_or_init(|| {
+        let mut f: i64 = 0;
+        unsafe { QueryPerformanceFrequency(&mut f); }
+        f
+    })
+}
 pub fn qpc_ms(delta: i64) -> f64 {
-    let mut f: i64 = 0;
-    unsafe { QueryPerformanceFrequency(&mut f); }
+    let f = qpc_frequency();
     if f <= 0 { 0.0 } else { delta as f64 * 1000.0 / f as f64 }
 }
 

@@ -6,7 +6,7 @@
 ## [Unreleased]
 
 ### Added
-- 单元测试从 17 项补到 32 项：热键键名穷举往返、Apps 键、配置损坏回退、NaN 拒绝、JSON 严格校验与代理对、
+- 单元测试从 17 项补到 33 项：热键键名穷举往返、Apps 键、配置损坏回退、NaN 拒绝、JSON 严格校验与代理对、
   日程冲突判定、错过日程的跨天 / LastTriggered 边界、两种界面语言的日期格式
 - CI 工作流（构建英文/中文两个版本 + 测试 + 建议性 clippy）；tag 触发的 Release 工作流自动上传两个 exe 与 `SHA256SUMS.txt`
 
@@ -22,6 +22,8 @@
 ### Changed
 - 合并 `master` / `zh-CN` 双分支为单源码：界面文案集中到 `src/i18n.rs`，默认构建英文版、`--features zh` 构建中文版
 - 版本号单一来源（`Cargo.toml`）：`VERSIONINFO`（文件说明/产品名/版本号）与 `app.manifest` 由 `build.rs` 生成并嵌入 exe
+- `settings_path` 与 QPF 用 `OnceLock` 缓存（保存设置不再反复写探测文件、动画帧不再每帧查询频率），原子写失败时清理临时文件
+- `--bench` 托盘提示与「打开帮助失败」弹窗的硬编码英文已随 i18n 修正
 - README 补充故障排查、数据位置清单，并链接本 CHANGELOG
 
 ## [1.5.0] - 2026-11-28

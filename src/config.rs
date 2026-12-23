@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 /// 对应 `NativeMethods.IsRunningAsMsix()`：MSIX 包内 exe 目录不可写，直接用 LocalAppData。
 static MSIX_MODE: AtomicBool = AtomicBool::new(false);
@@ -375,7 +376,10 @@ fn local_appdata_path() -> PathBuf {
     PathBuf::from(base).join("ProperDim").join("settings.json")
 }
 
-pub fn settings_path() -> PathBuf {
+/// 探测一次即可：exe 目录是否可写在一个进程生命周期内不会变化。
+static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+fn detect_settings_path() -> PathBuf {
     if MSIX_MODE.load(Ordering::Relaxed) { return local_appdata_path(); }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -389,14 +393,22 @@ pub fn settings_path() -> PathBuf {
     local_appdata_path()
 }
 
+/// 对应 `ConfigManager.GetSettingsFilePath()`：优先 exe 同目录，否则 `%LOCALAPPDATA%\ProperDim`。
+/// 结果用 `OnceLock` 缓存，避免每次保存（滑块停下约 1 秒防抖一次）都在 exe 目录里
+/// 创建再删除探测文件 `__properdim_write_test__.tmp`。
+pub fn settings_path() -> PathBuf {
+    SETTINGS_PATH.get_or_init(detect_settings_path).clone()
+}
+
 fn backup_path(p: &Path) -> PathBuf { p.with_extension("json.bak") }
 
 /// 先写同目录临时文件再原子替换，避免关机/崩溃时留下半截 JSON。
+/// 失败时清理临时文件，不把 `settings.json.tmp<pid>` 留在原地。
 fn write_atomic(p: &Path, text: &str) -> std::io::Result<()> {
     let tmp = p.with_extension(format!("json.tmp{}", std::process::id()));
-    fs::write(&tmp, text)?;
-    // Windows 上 rename 会替换已存在的目标文件。
-    fs::rename(&tmp, p)
+    let res = fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, p));
+    if res.is_err() { let _ = fs::remove_file(&tmp); }
+    res
 }
 
 pub fn load() -> AppSettings {
@@ -593,6 +605,18 @@ mod tests {
         assert!(!schedule_conflicts(&list, (7, 30), "Mo", Some(0)));
         // 空星期（每天）不与任何具体星期冲突（与上游一致：空集合无交集）
         assert!(!schedule_conflicts(&list, (7, 30), "", None));
+    }
+
+    #[test]
+fn write_atomic_cleans_tmp_on_failure() {
+        let dir = temp_dir("atomic_fail");
+        // 让目标路径是一个目录 → rename 必然失败，临时文件必须被清掉
+        let target = dir.join("settings.json");
+        fs::create_dir(&target).unwrap();
+        assert!(write_atomic(&target, "{}").is_err());
+        let tmp = target.with_extension(format!("json.tmp{}", std::process::id()));
+        assert!(!tmp.exists(), "失败后残留临时文件 {}", tmp.display());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

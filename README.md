@@ -48,8 +48,8 @@
 ```bash
 cargo build --release --offline                     # 英文版 → target/release/ProperDim.exe
 cargo build --release --offline --features zh       # 中文版 → target/release/ProperDim.exe（改名为 ProperDim-zh-CN.exe）
-cargo test --offline                                # 32 项单元测试（英文）
-cargo test --offline --features zh                  # 32 项单元测试（中文）
+cargo test --offline                                # 33 项单元测试（英文）
+cargo test --offline --features zh                  # 33 项单元测试（中文）
 ```
 
 除了正常启动，还有这些命令行开关（精确匹配，不受 exe 所在路径影响）：
