@@ -1,0 +1,20 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (release)
+        run: cargo build --release --offline
+
+      - name: Test
+        run: cargo test --offline
+
+      # clippy 暂时只做提示，不阻断合并：存量告警按月清理，先压掉命名风格噪音
+      - name: Clippy (advisory)
+        continue-on-error: true
+        run: cargo clippy --offline --bins -- -A clippy::upper_case_acronyms

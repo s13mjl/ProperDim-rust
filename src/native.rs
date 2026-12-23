@@ -699,6 +699,12 @@ impl Drop for ExtraApis {
     }
 }
 impl ExtraApis {
+    /// 全部动态 API 缺失时的占位值；生产与测试共用一套默认值。
+    pub(crate) fn none() -> Self {
+        ExtraApis { dwm_set: None, dpi_for_monitor: None, wts_register: None,
+            wts_unregister: None, package_full_name: None, time_begin: None,
+            time_end: None, libs: Vec::new() }
+    }
     pub fn load() -> Self {
         unsafe fn proc(h: HMODULE, name: &[u8]) -> *const c_void {
             let mut n = name.to_vec(); n.push(0);
@@ -717,9 +723,8 @@ impl ExtraApis {
             let wts = get("wtsapi32.dll");
             let k32 = get("kernel32.dll");
             let winmm = get("winmm.dll");
-            let mut out = ExtraApis { dwm_set: None, dpi_for_monitor: None,
-                wts_register: None, wts_unregister: None, package_full_name: None,
-                time_begin: None, time_end: None, libs };
+            let mut out = ExtraApis::none();
+            out.libs = libs;
             let p = proc(dwm, b"DwmSetWindowAttribute");
             if !p.is_null() { out.dwm_set = Some(std::mem::transmute::<*const c_void, FnDwmSetWindowAttribute>(p)); }
             let p = proc(shcore, b"GetDpiForMonitor");

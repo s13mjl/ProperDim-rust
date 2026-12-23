@@ -992,11 +992,7 @@ mod tests {
             edit_schedule_index: None, warning_action: WarningAction::None,
             warning_result: None, anim: AnimState::default(), anim_updating: false,
             monitors: Vec::new(), tray_added: false,
-            extra: ExtraApis {
-                dwm_set: None, dpi_for_monitor: None, wts_register: None,
-                wts_unregister: None, package_full_name: None,
-                time_begin: None, time_end: None, libs: Vec::new(),
-            },
+            extra: ExtraApis::none(),
             hook: NULL, wts_registered: false, modal_depth: 0,
         };
         init(a);
