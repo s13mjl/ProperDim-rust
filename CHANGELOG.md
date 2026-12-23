@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+### Added
+- 单元测试从 17 项补到 32 项：热键键名穷举往返、Apps 键、配置损坏回退、NaN 拒绝、JSON 严格校验与代理对、
+  日程冲突判定、错过日程的跨天 / LastTriggered 边界、两种界面语言的日期格式
+- CI 工作流（构建英文/中文两个版本 + 测试 + 建议性 clippy）；tag 触发的 Release 工作流自动上传两个 exe 与 `SHA256SUMS.txt`
+
+### Fixed
+- 修复 `Apps` 键（右 Win 与右 Ctrl 之间）录得进但注册不了的问题；键名表合并为单一来源 `backend::KEY_NAMES`
+- 修复 exe 路径含 `reset` 子串（如 `presets` 目录）时每次启动都被当成 `--reset` 复位退出的问题；命令行改为精确匹配并支持 `--help`
+- 二次启动改为唤起已有实例的控制面板（含从最小化还原），不再静默退出
+- 补全 Per-Monitor DPI：处理 `WM_DPICHANGED`，每个窗口按所在显示器缩放并重排（混合缩放多屏、运行中改缩放）
+- 修复日程补触发在跨天时漏掉昨晚日程的问题（今天尚未到点时继续回溯前一天）
+- 修复测试编译失败（`ExtraApis::libs` 私有化后无法构造测试用占位）；`ExtraApis::none()` 供生产与测试共用
+- 收敛全部 13 处 `static mut`（`AtomicPtr` / `WindowCtx` / `App::scratch`），开启 `deny(unsafe_op_in_unsafe_fn)` 并补齐安全说明
+
+### Changed
+- 合并 `master` / `zh-CN` 双分支为单源码：界面文案集中到 `src/i18n.rs`，默认构建英文版、`--features zh` 构建中文版
+- 版本号单一来源（`Cargo.toml`）：`VERSIONINFO`（文件说明/产品名/版本号）与 `app.manifest` 由 `build.rs` 生成并嵌入 exe
+- README 补充故障排查、数据位置清单，并链接本 CHANGELOG
+
 ## [1.5.0] - 2026-11-28
 
 ### Added
