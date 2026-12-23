@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 对应原 C# 项目的 app.manifest。
-     运行时已在 main.rs 调用 SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)，
-     因此无需把本文件嵌入 exe；若要用 mt.exe 嵌入，命令见 README。 -->
+     由 build.rs 作为 RT_MANIFEST(id=1) 嵌入 exe；下方 assemblyIdentity 的 version
+     由 build.rs 按 Cargo.toml 的 version 注入（这里写 0.0.0.0 只是占位，发版只改 Cargo.toml）。
+     运行时仍调用 SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)，清单里的 dpiAwareness 作为双保险。 -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="1.5.0.0" name="ProperDim.app"/>
+  <assemblyIdentity version="0.0.0.0" name="ProperDim.app"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">

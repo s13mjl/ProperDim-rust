@@ -1,5 +1,6 @@
-//! ProperDim 1.5.0 — Rust + 纯 Win32/GDI + 原生菜单 1:1 移植版入口。
+//! ProperDim — Rust + 纯 Win32/GDI + 原生菜单 1:1 移植版入口。
 //! 对应 `App.xaml.cs::OnStartup` / `MainWindow` 的启动流程与消息循环。
+//! 版本号唯一来源：`Cargo.toml` 的 `version`（`env!("CARGO_PKG_VERSION")` / 资源版本信息）。
 #![deny(unsafe_op_in_unsafe_fn)]
 #![windows_subsystem = "windows"]
 
