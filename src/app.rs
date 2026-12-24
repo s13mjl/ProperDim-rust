@@ -463,7 +463,9 @@ pub fn start_preview(v: f64) {
     if !a.preview_active { a.preview_restore = a.current_brightness; }
     a.preview_active = true;
     a.preview_isolated = true;
-    a.backend.set_preview(v);
+    let min = a.settings.global_minimum;
+    // 主面板滑块同一套逻辑→硬件映射（尊重全局最低亮度），预览效果与主面板拖动一致
+    a.backend.apply_brightness(v, min, false);
 }
 /// 对应 `ControlPanel.ApplyPreview(value, animate:false)`：拖动预览时连续改写，不重置还原点。
 pub fn preview_value(v: f64) {
@@ -473,7 +475,8 @@ pub fn preview_value(v: f64) {
         a.preview_active = true;
     }
     a.preview_isolated = true;
-    a.backend.set_preview(v);
+    let min = a.settings.global_minimum;
+    a.backend.apply_brightness(v, min, false);
 }
 pub fn stop_preview() {
     let mut a = app();

@@ -18,7 +18,7 @@ const ID_SCH_AM: u32 = 22;
 const ID_SCH_PM: u32 = 23;
 const ID_SCH_24H: u32 = 24;
 const ID_SCH_SLIDER: u32 = 25;
-const ID_SCH_PREVIEW: u32 = 26;
+const ID_SCH_BRIGHTNESS_TEXT: u32 = 4;
 const ID_SCH_DAY_BASE: u32 = 30;
 const ID_SCH_ADD: u32 = 40;
 const ID_MIN_SLIDER: u32 = 50;
@@ -215,13 +215,12 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, h: i32) {
 
     let pct = format!("{}%", (brightness * 100.0).round() as i32);
     ctx.ui.widgets.push(mk(ctx, 3, 66, 112, 108, 18, Kind::Label(l.brightness_prefix.into(), 12, c::WHITE)));
-    ctx.ui.widgets.push(mk(ctx, 4, 172, 112, 46, 18, Kind::Label(pct, 12, c::WHITE)));
+    ctx.ui.widgets.push(mk(ctx, ID_SCH_BRIGHTNESS_TEXT, 172, 112, 46, 18,
+        Kind::Label(pct, 12, c::WHITE)));
     let mut sld = mk(ctx, ID_SCH_SLIDER, 20, 134, 240, 24,
         Kind::Slider { min: sch_min, max: 1.0, value: brightness, vertical: false });
     sld.tag = "fine".into(); // 对应 DialogDimmerSlider_PreviewMouseWheel：固定 ±1%
     ctx.ui.widgets.push(sld);
-    ctx.ui.widgets.push(mk(ctx, ID_SCH_PREVIEW, 266, 136, 24, 20, Kind::PreviewButton));
-    if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "preview".into(); }
 
     let mut days_label = mk(ctx, 5, 0, 162, w, 18, Kind::Label(l.days_active.into(), 12, c::LIGHT));
     days_label.tag = "center".into();
@@ -296,10 +295,6 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                     app::app().scratch.sch_pm = id == ID_SCH_PM;
                     relayout_hwnd(ctx, hwnd);
                 }
-                ID_SCH_PREVIEW => {
-                    let v = app::app().scratch.sch_brightness;
-                    app::start_preview(v);
-                }
                 ID_SCH_ADD => add_schedule(ctx, hwnd),
                 i if (ID_SCH_DAY_BASE..ID_SCH_DAY_BASE + 7).contains(&i) => {
                     let k = (i - ID_SCH_DAY_BASE) as usize;
@@ -331,15 +326,14 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
         Event::Value(id, v) => {
             if id == ID_SCH_SLIDER {
                 app::app().scratch.sch_brightness = v;
-                // 对应 DialogSlider_ValueChanged：仅拖动时实时预览（滚轮不预览）
+                // 与主面板滑块一致：即时更新百分比文字（不整窗重排，避免拖动卡顿/闪烁）
+                ctx.ui.set_text(ID_SCH_BRIGHTNESS_TEXT, &format!("{}%", (v * 100.0).round() as i32));
+                // 拖动时实时预览目标亮度（点击用起始预览，拖动中连续更新，松手由 WM_LBUTTONUP 恢复）
                 if ctx.ui.capture == Some(ID_SCH_SLIDER) {
                     if ctx.ui.slider_click { app::start_preview(v); } else { app::preview_value(v); }
                 }
-                relayout_hwnd(ctx, hwnd);
+                unsafe { InvalidateRect(hwnd, std::ptr::null(), FALSE); }
             }
-        }
-        Event::Key(_, vk) if vk == VK_RETURN || vk == VK_SPACE => {
-            app::start_preview(ctx.ui.value(ID_SCH_SLIDER));
         }
         _ => {}
     }

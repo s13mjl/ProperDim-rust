@@ -455,8 +455,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 if now.saturating_sub(ctx.drag_tick) < 10 { return 0; }
                 ctx.drag_tick = now;
             }
-            // 对应 PreviewButton_MouseLeave：按住预览时移出按钮即恢复
-            if app::app().preview_active {
+            // 对应 PreviewButton_MouseLeave：按住预览按钮移出时恢复；
+            // 拖动滑块时的预览（capture 为滑块）不能被这里误停，否则每帧「恢复→预览」来回跳会闪屏。
+            if app::app().preview_active && ctx.ui.capture.is_none() {
                 let over = ctx.ui.widgets.iter().any(|ww| ww.tag == "preview" && ww.rect.contains(x, y));
                 if !over { app::stop_preview(); }
             }

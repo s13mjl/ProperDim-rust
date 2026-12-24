@@ -24,7 +24,6 @@ pub struct MonitorInfo {
 
 pub trait Backend {
     fn apply_brightness(&mut self, logical: f64, global_min: f64, ignore_minimum: bool);
-    fn set_preview(&mut self, value: f64) { self.apply_brightness(value, 0.0, true); }
     fn restore_preview(&mut self, value: f64, global_min: f64) { self.apply_brightness(value, global_min, false); }
     fn refresh_monitors(&mut self) -> Vec<MonitorInfo>;
     fn resync_displays(&mut self);
