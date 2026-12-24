@@ -507,12 +507,12 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                     WindowKind::Warning => {
                         // 对应 WarningMessage：Esc = 回答 "No"
                         app::app().warning_result = Some(false);
-                        ShowWindow(hwnd, SW_HIDE);
                         app::end_modal();
+                        ShowWindow(hwnd, SW_HIDE);
                     }
                     _ => {
-                        ShowWindow(hwnd, SW_HIDE);
                         app::end_modal();
+                        ShowWindow(hwnd, SW_HIDE);
                     }
                 }
                 return 0;
@@ -677,9 +677,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         WM_CLOSE => {
             if ctx.kind == WindowKind::ControlPanel { app::hide_control_panel(true); }
             else {
-                ShowWindow(hwnd, SW_HIDE);
                 if matches!(ctx.kind, WindowKind::ScheduleDialog | WindowKind::MinDialog
                     | WindowKind::InfoWindow | WindowKind::Warning) { app::end_modal(); }
+                ShowWindow(hwnd, SW_HIDE);
             }
             return 0;
         }

@@ -266,7 +266,12 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
     match ev {
         Event::Click(id) => {
             match id {
-                ID_CLOSE => { unsafe { ShowWindow(hwnd, SW_HIDE); } app::trigger_save(); app::end_modal(); },
+                ID_CLOSE => {
+                    // 先恢复主面板可用/激活，再隐藏对话框，避免隐藏时系统把被禁用的主面板连带最小化
+                    app::end_modal();
+                    unsafe { ShowWindow(hwnd, SW_HIDE); }
+                    app::trigger_save();
+                }
                 ID_SCH_HOUR => {
                     let a = app::app();
                     let (h, m) = a.scratch.sch_time;
@@ -391,8 +396,8 @@ fn add_schedule(_ctx: &mut WindowCtx, hwnd: HWND) {
     a.settings.last_schedule_days = day_str;
     a.edit_schedule_index = None;
     config::save(&a.settings);
-    unsafe { ShowWindow(hwnd, SW_HIDE); }
     app::end_modal();
+    unsafe { ShowWindow(hwnd, SW_HIDE); }
     refresh_panel();
 }
 
@@ -454,7 +459,7 @@ pub fn layout_min(ctx: &mut WindowCtx, w: i32, h: i32) {
 pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
     match ev {
         Event::Click(id) => match id {
-            ID_CLOSE | ID_MIN_CANCEL => { unsafe { ShowWindow(hwnd, SW_HIDE); } app::trigger_save(); app::end_modal(); },
+            ID_CLOSE | ID_MIN_CANCEL => { app::end_modal(); unsafe { ShowWindow(hwnd, SW_HIDE); } app::trigger_save(); },
             ID_MIN_PREVIEW => {
                 let v = app::app().scratch.min_value;
                 app::start_preview(v);
@@ -466,8 +471,8 @@ pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                 config::save(&a.settings);
                 let cur = a.current_brightness;
                 app::apply_brightness(cur, false, false, 0, false);
-                unsafe { ShowWindow(hwnd, SW_HIDE); }
                 app::end_modal();
+                unsafe { ShowWindow(hwnd, SW_HIDE); }
             }
             _ => {}
         },
@@ -547,9 +552,9 @@ pub fn layout_info(ctx: &mut WindowCtx, w: i32, h: i32) {
 /// 关闭 Info 并「返回」：Info 可能是从 QuickDim / 托盘菜单打开的，
 /// 那时控制面板本来就是隐藏的，直接隐藏 Info 会让人以为整个程序被关掉了。
 fn close_info(hwnd: HWND) {
+    app::end_modal();
     unsafe { ShowWindow(hwnd, SW_HIDE); }
     app::trigger_save();
-    app::end_modal();
     let panel_visible = {
         let a = app::app();
         a.hwnd_panel != NULL && unsafe { IsWindowVisible(a.hwnd_panel) } != 0
@@ -635,8 +640,8 @@ pub fn on_warning(_ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
         let mut a = app::app();
         a.warning_result = Some(yes);
         let action = a.warning_action;
-        unsafe { ShowWindow(hwnd, SW_HIDE); }
         app::end_modal();
+        unsafe { ShowWindow(hwnd, SW_HIDE); }
         if yes {
             match action {
                 WarningAction::ClearSchedule => {

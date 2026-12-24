@@ -277,6 +277,14 @@ pub fn end_modal() {
     a.modal_depth = a.modal_depth.saturating_sub(1);
     if a.modal_depth == 0 && a.hwnd_panel != NULL {
         unsafe { EnableWindow(a.hwnd_panel, TRUE); }
+        // 模态对话框关闭时主面板此前处于禁用状态：把激活交还给控制面板；
+        // 若系统在对话框隐藏期间把被禁用的主面板连带最小化，则恢复显示。
+        if unsafe { IsWindowVisible(a.hwnd_panel) } != 0 {
+            if unsafe { IsIconic(a.hwnd_panel) } != 0 {
+                unsafe { ShowWindow(a.hwnd_panel, SW_RESTORE); }
+            }
+            unsafe { SetForegroundWindow(a.hwnd_panel); }
+        }
     }
 }
 
