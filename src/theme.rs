@@ -149,7 +149,11 @@ impl Painter {
         Painter { dc, scale, gfx: gp::create_graphics(dc) }
     }
     pub fn px(&self, v: i32) -> i32 { (v as f64 * self.scale).round() as i32 }
-    fn font(&self, size: i32, weight: i32) -> HFONT { cached_font(self.px(size), weight) }
+    fn font(&self, size: i32, weight: i32) -> HFONT {
+        // GDI 小字号中文比 WPF/DirectWrite 视觉上更细、更空；统一放大 1px 让笔画更饱满，
+        // 贴近正常 Windows 桌面软件的字号观感。
+        cached_font(self.px(size + 1), weight)
+    }
     pub fn fill(&self, r: RECT, color: COLORREF) {
         unsafe { FillRect(self.dc, &r, cached_brush(color)); }
     }
