@@ -138,6 +138,8 @@ pub const HWND_TOPMOST: HWND = -1;
 pub const HWND_TOP: HWND = 0;
 
 pub const GWLP_USERDATA: i32 = -21;
+/// 弹出窗口的所有者窗口句柄（对应 GWLP_HWNDPARENT）
+pub const GWLP_HWNDPARENT: i32 = -8;
 #[allow(dead_code)]
 pub const GWL_STYLE: i32 = -16;
 #[allow(dead_code)]

@@ -1131,7 +1131,7 @@ mod tests {
             let dc = CreateCompatibleDC(screen);
             let bmp = CreateCompatibleBitmap(screen, 40, 30);
             let old = SelectObject(dc, bmp as HGDIOBJ);
-            let mut p = Painter::new(dc, 1.0);
+            let p = Painter::new(dc, 1.0);
             let bg = rgb(0x00, 0x00, 0x00);
             let fill = c::PANEL;
             let border = c::BORDER;

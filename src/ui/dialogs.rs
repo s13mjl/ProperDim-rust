@@ -120,6 +120,12 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
         let t = wide(title);
         SetWindowTextW(h, t.as_ptr());
     }
+    // 模态对话框以控制面板为所有者：保证它始终位于主窗口之上（并随主窗口一起最小化/分组），
+    // 同时避免对话框创建成无所有者的顶层窗口后被其它应用压到主窗口后面、主窗口又被模态禁用而全都点不了。
+    let panel = app::app().hwnd_panel;
+    if panel != NULL {
+        unsafe { SetWindowLongPtrW(h, GWLP_HWNDPARENT, panel as isize); }
+    }
     // 先移到所有者窗口所在显示器（跨 DPI 时系统会发 WM_DPICHANGED 重算尺寸与布局）
     center_window(h, s(cw), s(ch));
     let mut cr = RECT::default();
@@ -128,7 +134,15 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
         ui::relayout_public(ctx, cr.width(), cr.height());
     }
     app::begin_modal(); // 对应 ShowDialog()
-    unsafe { ShowWindow(h, SW_SHOW); SetForegroundWindow(h); InvalidateRect(h, std::ptr::null(), FALSE); }
+    unsafe {
+        ShowWindow(h, SW_SHOW);
+        // 模态期间保持在最上层：切换到其它应用后对话框不会被压到最底下导致无法操作；
+        // 关闭对话框时它会被隐藏，不会长期霸占最上层。
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetForegroundWindow(h);
+        InvalidateRect(h, std::ptr::null(), FALSE);
+    }
 }
 
 // ---------------------------------------------------------------------------
