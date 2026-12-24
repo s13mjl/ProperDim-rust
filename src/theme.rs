@@ -136,21 +136,37 @@ fn backbuffer(hdc: HDC, w: i32, h: i32) -> HDC {
 pub struct Painter {
     pub dc: HDC,
     pub scale: f64,
+    /// 每帧复用的 GDI+ Graphics（抗锯齿圆角/圆）；GDI+ 不可用时为空。
+    gfx: *mut std::ffi::c_void,
+}
+impl Drop for Painter {
+    fn drop(&mut self) {
+        gp::delete_graphics(self.gfx);
+    }
 }
 impl Painter {
-    pub fn new(dc: HDC, scale: f64) -> Self { Painter { dc, scale } }
+    pub fn new(dc: HDC, scale: f64) -> Self {
+        Painter { dc, scale, gfx: gp::create_graphics(dc) }
+    }
     pub fn px(&self, v: i32) -> i32 { (v as f64 * self.scale).round() as i32 }
     fn font(&self, size: i32, weight: i32) -> HFONT { cached_font(self.px(size), weight) }
     pub fn fill(&self, r: RECT, color: COLORREF) {
         unsafe { FillRect(self.dc, &r, cached_brush(color)); }
     }
     pub fn round(&self, r: RECT, radius: i32, fill: COLORREF, border: Option<COLORREF>) {
+        // 优先用 GDI+ 抗锯齿路径画圆角矩形（GDI RoundRect 的圆角是硬锯齿）
+        let radius_px = self.px(radius);
+        if radius > 0 && r.width() > 0 && r.height() > 0
+            && gp::round_rect(self.dc, r.left, r.top, r.width(), r.height(),
+                              radius_px, fill, border) {
+            return;
+        }
         unsafe {
             let br = cached_brush(fill);
             let pen = cached_pen(border.unwrap_or(fill), 1);
             let old_br = SelectObject(self.dc, br as HGDIOBJ);
             let old_pen = SelectObject(self.dc, pen as HGDIOBJ);
-            RoundRect(self.dc, r.left, r.top, r.right, r.bottom, self.px(radius * 2), self.px(radius * 2));
+            RoundRect(self.dc, r.left, r.top, r.right, r.bottom, radius_px * 2, radius_px * 2);
             SelectObject(self.dc, old_br);
             SelectObject(self.dc, old_pen);
         }
@@ -574,7 +590,7 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
                 p.round(track, 2, track_fill, None);
                 let cy = track.bottom - (t.clamp(0.0, 1.0) * track.height() as f64).round() as i32;
                 let d = p.px(18);
-                if !gp::fill_circle(p.dc, cx, cy, d, thumb_fill, Some((thumb_stroke, p.px(2)))) {
+                if !gp::fill_circle_with(p.gfx, cx, cy, d, thumb_fill, Some((thumb_stroke, p.px(2)))) {
                     p.round(RECT::new(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), d / 2, thumb_fill, Some(thumb_stroke));
                 }
             } else {
@@ -585,7 +601,7 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
                 let cx = track.left + (t.clamp(0.0, 1.0) * track.width() as f64).round() as i32;
                 let d = p.px(18);
                 // 上游是 Ellipse（矢量圆），GDI 的 RoundRect 会有锯齿 → 用 GDI+ 抗锯齿绘制
-                if !gp::fill_circle(p.dc, cx, cy, d, thumb_fill, Some((thumb_stroke, p.px(2)))) {
+                if !gp::fill_circle_with(p.gfx, cx, cy, d, thumb_fill, Some((thumb_stroke, p.px(2)))) {
                     p.round(RECT::new(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), d / 2, thumb_fill, Some(thumb_stroke));
                 }
             }
@@ -702,28 +718,33 @@ pub fn apply_round_region(hwnd: HWND, w: i32, h: i32, radius: i32) {
     }
 }
 
-/// GDI+ 动态封装：只用于画抗锯齿圆（对应 WPF 的 `Ellipse`）。
-/// 本机没有 Windows SDK 的 `gdiplus.lib`，所以全部走 `LoadLibrary` + `GetProcAddress`，
-/// 失败时调用方退回 GDI 的 `RoundRect`，不影响功能。
+/// GDI+ 动态封装：抗锯齿圆（对应 WPF 的 `Ellipse`）；圆角矩形改用「局部抗锯齿圆角贴图 + AlphaBlend」，
+/// 每次绘制只需几次 GDI 调用（GDI+ 路径每控件创建/渲染开销太大，拖拽 >180fps 时撑不住）。
+/// GDI+ / AlphaBlend 不可用时调用方退回 GDI 的 `RoundRect`，不影响功能。
 pub mod gp {
     use crate::native::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::ffi::c_void;
     use std::sync::OnceLock;
 
     #[repr(C)]
     struct StartupInput {
         version: u32,
-        callback: *const std::ffi::c_void,
+        callback: *const c_void,
         suppress_bg: i32,
         suppress_codecs: i32,
     }
 
-    type FnStartup = unsafe extern "system" fn(*mut usize, *const StartupInput, *mut std::ffi::c_void) -> i32;
-    type FnCreateFromHdc = unsafe extern "system" fn(HDC, *mut *mut std::ffi::c_void) -> i32;
-    type FnSetSmoothing = unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32;
-    type FnSolidFill = unsafe extern "system" fn(u32, *mut *mut std::ffi::c_void) -> i32;
-    type FnPen1 = unsafe extern "system" fn(u32, f32, i32, *mut *mut std::ffi::c_void) -> i32;
-    type FnEllipse = unsafe extern "system" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, f32, f32, f32, f32) -> i32;
-    type FnDelete = unsafe extern "system" fn(*mut std::ffi::c_void) -> i32;
+    type FnStartup = unsafe extern "system" fn(*mut usize, *const StartupInput, *mut c_void) -> i32;
+    type FnCreateFromHdc = unsafe extern "system" fn(HDC, *mut *mut c_void) -> i32;
+    type FnSetSmoothing = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+    type FnSolidFill = unsafe extern "system" fn(u32, *mut *mut c_void) -> i32;
+    type FnPen1 = unsafe extern "system" fn(u32, f32, i32, *mut *mut c_void) -> i32;
+    type FnEllipse = unsafe extern "system" fn(*mut c_void, *mut c_void, f32, f32, f32, f32) -> i32;
+    type FnDelete = unsafe extern "system" fn(*mut c_void) -> i32;
+    type FnAlphaBlend = unsafe extern "system" fn(HDC, i32, i32, i32, i32,
+        HDC, i32, i32, i32, i32, BLENDFUNCTION) -> BOOL;
 
     struct Apis {
         create_from_hdc: FnCreateFromHdc,
@@ -732,12 +753,23 @@ pub mod gp {
         pen1: FnPen1,
         fill_ellipse: FnEllipse,
         draw_ellipse: FnEllipse,
-        delete_brush: FnDelete,
-        delete_pen: FnDelete,
         delete_graphics: FnDelete,
+        alpha_blend: FnAlphaBlend,
     }
 
     static APIS: OnceLock<Option<Apis>> = OnceLock::new();
+
+    /// 缓存 GDI+ 画刷/画笔（按 颜色 / (颜色, 线宽)），避免每帧每控件重复创建内核对象。
+    struct GpCache {
+        brushes: HashMap<u32, usize>,
+        pens: HashMap<(u32, i32), usize>,
+    }
+    thread_local! {
+        static GP_CACHE: RefCell<GpCache> = RefCell::new(GpCache {
+            brushes: HashMap::new(),
+            pens: HashMap::new(),
+        });
+    }
 
     /// COLORREF(0x00BBGGRR) → GDI+ ARGB(0xAARRGGBB)
     fn argb(c: COLORREF) -> u32 {
@@ -750,28 +782,31 @@ pub mod gp {
             let h = LoadLibraryW(lib.as_ptr());
             if h == 0 { return None; }
             // SAFETY: 调用方在 `load()` 里已确认 h 是 LoadLibrary 成功返回的模块句柄
-            unsafe fn sym(h: HMODULE, name: &str) -> *const std::ffi::c_void {
+            unsafe fn sym(h: HMODULE, name: &str) -> *const c_void {
                 let mut v = name.as_bytes().to_vec();
                 v.push(0);
                 unsafe { GetProcAddress(h, v.as_ptr()) }
             }
             macro_rules! sym_as {
-                ($name:literal, $t:ty) => {{
-                    let p = sym(h, $name);
+                ($h:expr, $name:literal, $t:ty) => {{
+                    let p = sym($h, $name);
                     if p.is_null() { return None; }
-                    std::mem::transmute::<*const std::ffi::c_void, $t>(p)
+                    std::mem::transmute::<*const c_void, $t>(p)
                 }};
             }
-            let startup = sym_as!("GdiplusStartup", FnStartup);
-            let create_from_hdc = sym_as!("GdipCreateFromHDC", FnCreateFromHdc);
-            let set_smoothing = sym_as!("GdipSetSmoothingMode", FnSetSmoothing);
-            let solid_fill = sym_as!("GdipCreateSolidFill", FnSolidFill);
-            let pen1 = sym_as!("GdipCreatePen1", FnPen1);
-            let fill_ellipse = sym_as!("GdipFillEllipse", FnEllipse);
-            let draw_ellipse = sym_as!("GdipDrawEllipse", FnEllipse);
-            let delete_brush = sym_as!("GdipDeleteBrush", FnDelete);
-            let delete_pen = sym_as!("GdipDeletePen", FnDelete);
-            let delete_graphics = sym_as!("GdipDeleteGraphics", FnDelete);
+            let startup = sym_as!(h, "GdiplusStartup", FnStartup);
+            let create_from_hdc = sym_as!(h, "GdipCreateFromHDC", FnCreateFromHdc);
+            let set_smoothing = sym_as!(h, "GdipSetSmoothingMode", FnSetSmoothing);
+            let solid_fill = sym_as!(h, "GdipCreateSolidFill", FnSolidFill);
+            let pen1 = sym_as!(h, "GdipCreatePen1", FnPen1);
+            let fill_ellipse = sym_as!(h, "GdipFillEllipse", FnEllipse);
+            let draw_ellipse = sym_as!(h, "GdipDrawEllipse", FnEllipse);
+            let delete_graphics = sym_as!(h, "GdipDeleteGraphics", FnDelete);
+
+            let ms_lib = wide("msimg32.dll");
+            let ms = LoadLibraryW(ms_lib.as_ptr());
+            if ms == 0 { return None; }
+            let alpha_blend = sym_as!(ms, "AlphaBlend", FnAlphaBlend);
 
             let mut token: usize = 0;
             let input = StartupInput {
@@ -781,17 +816,62 @@ pub mod gp {
 
             Some(Apis {
                 create_from_hdc, set_smoothing, solid_fill, pen1,
-                fill_ellipse, draw_ellipse, delete_brush, delete_pen, delete_graphics,
+                fill_ellipse, draw_ellipse, delete_graphics, alpha_blend,
             })
         }
     }
 
     fn apis() -> Option<&'static Apis> { APIS.get_or_init(load).as_ref() }
 
-    /// 画一个抗锯齿圆（可选描边）。返回 false 表示 GDI+ 不可用，调用方需自行回退。
-    pub fn fill_circle(dc: HDC, cx: i32, cy: i32, d: i32,
-                       fill: COLORREF, stroke: Option<(COLORREF, i32)>) -> bool {
-        if d <= 0 { return false; }
+    fn cached_brush(a: &Apis, color: COLORREF) -> *mut c_void {
+        let key = argb(color);
+        GP_CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some(&p) = c.brushes.get(&key) { return p as *mut c_void; }
+            let mut br: *mut c_void = std::ptr::null_mut();
+            unsafe { if (a.solid_fill)(key, &mut br) != 0 { return std::ptr::null_mut(); } }
+            c.brushes.insert(key, br as usize);
+            br
+        })
+    }
+
+    fn cached_pen(a: &Apis, color: COLORREF, width: i32) -> *mut c_void {
+        let w = width.max(1);
+        let key = (argb(color), w);
+        GP_CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some(&p) = c.pens.get(&key) { return p as *mut c_void; }
+            let mut pen: *mut c_void = std::ptr::null_mut();
+            unsafe {
+                if (a.pen1)(key.0, w as f32, 2 /* UnitPixel */, &mut pen) != 0 {
+                    return std::ptr::null_mut();
+                }
+            }
+            c.pens.insert(key, pen as usize);
+            pen
+        })
+    }
+
+    /// 创建并配置好抗锯齿平滑模式的 GDI+ Graphics；失败返回空指针。
+    pub fn create_graphics(dc: HDC) -> *mut c_void {
+        let Some(a) = apis() else { return std::ptr::null_mut(); };
+        unsafe {
+            let mut g: *mut c_void = std::ptr::null_mut();
+            if (a.create_from_hdc)(dc, &mut g) != 0 || g.is_null() { return std::ptr::null_mut(); }
+            (a.set_smoothing)(g, 4); // SmoothingModeAntiAlias
+            g
+        }
+    }
+
+    pub fn delete_graphics(g: *mut c_void) {
+        if g.is_null() { return; }
+        if let Some(a) = apis() { unsafe { (a.delete_graphics)(g); } }
+    }
+
+    /// 在已创建的 Graphics 上画抗锯齿圆（可选描边）。返回 false 表示不可用。
+    pub fn fill_circle_with(g: *mut c_void, cx: i32, cy: i32, d: i32,
+                            fill: COLORREF, stroke: Option<(COLORREF, i32)>) -> bool {
+        if g.is_null() || d <= 0 { return false; }
         let Some(a) = apis() else { return false; };
         // 描边居中落在路径上：内缩半个笔宽，保证整体不超出 d×d
         let inset = stroke.map(|(_, w)| (w.max(1) / 2) as f32).unwrap_or(0.0);
@@ -799,24 +879,172 @@ pub mod gp {
         let y = cy as f32 - d as f32 / 2.0 + inset;
         let s = d as f32 - inset * 2.0;
         unsafe {
-            let mut g: *mut std::ffi::c_void = std::ptr::null_mut();
-            if (a.create_from_hdc)(dc, &mut g) != 0 || g.is_null() { return false; }
-            (a.set_smoothing)(g, 4); // SmoothingModeAntiAlias
-            let mut br: *mut std::ffi::c_void = std::ptr::null_mut();
-            if (a.solid_fill)(argb(fill), &mut br) == 0 && !br.is_null() {
-                (a.fill_ellipse)(g, br, x, y, s, s);
-                (a.delete_brush)(br);
-            }
+            let br = cached_brush(a, fill);
+            if !br.is_null() { (a.fill_ellipse)(g, br, x, y, s, s); }
             if let Some((col, w)) = stroke {
-                let mut pen: *mut std::ffi::c_void = std::ptr::null_mut();
-                if (a.pen1)(argb(col), w.max(1) as f32, 2 /* UnitPixel */, &mut pen) == 0 && !pen.is_null() {
-                    (a.draw_ellipse)(g, pen, x, y, s, s);
-                    (a.delete_pen)(pen);
-                }
+                let pen = cached_pen(a, col, w);
+                if !pen.is_null() { (a.draw_ellipse)(g, pen, x, y, s, s); }
             }
-            (a.delete_graphics)(g);
         }
         true
+    }
+
+    // ---------------------------------------------------------------
+    // 抗锯齿圆角矩形：9-slice + 预乘 alpha 圆角贴图
+    // ---------------------------------------------------------------
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    struct SpriteKey { c: i32, r: i32, fill: u32, border: u32, has_border: bool }
+
+    #[derive(Clone, Copy)]
+    struct Sprite { dc: HDC, _bmp: HBITMAP }
+
+    thread_local! {
+        static SPRITES: RefCell<HashMap<SpriteKey, [Sprite; 4]>> = RefCell::new(HashMap::new());
+    }
+
+    /// 用 4×4 超采样生成某个圆角矩形的 4 个角贴图（TL/TR/BL/BR，预乘 alpha）。
+    /// 贴图尺寸 c = min(r+1, w/2, h/2)：正常尺寸下 c=r+1（圆角 + 1px 直边过渡），
+    /// 细长胶囊（如滑块轨道）时 c 自动缩小到半宽/半高，四角刚好拼成两端半圆。
+    fn build_sprites(key: SpriteKey) -> Option<[Sprite; 4]> {
+        let c = key.c;
+        if c <= 0 { return None; }
+        let r = key.r as f32;
+        let fb = (key.fill & 0xFF) as f32;
+        let fg = ((key.fill >> 8) & 0xFF) as f32;
+        let fr = ((key.fill >> 16) & 0xFF) as f32;
+        let bb = (key.border & 0xFF) as f32;
+        let bg = ((key.border >> 8) & 0xFF) as f32;
+        let br = ((key.border >> 16) & 0xFF) as f32;
+        let has_b = key.has_border;
+        const N: i32 = 4;
+        let inv = 1.0f32 / (N * N) as f32;
+        let cf = c as f32;
+        let mut out = [Sprite { dc: 0, _bmp: 0 }; 4];
+        for corner in 0..4 {
+            let mirror_x = corner == 1 || corner == 3;
+            let mirror_y = corner == 2 || corner == 3;
+            let mut bmi = BITMAPINFO::default();
+            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = c;
+            bmi.bmiHeader.biHeight = -c; // 负高度 = 自顶向下
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = 0; // BI_RGB
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            unsafe {
+                let dc = CreateCompatibleDC(NULL);
+                if dc == 0 { return None; }
+                let bmp = CreateDIBSection(dc, &bmi, 0, &mut bits, 0, 0);
+                if bmp == 0 || bits.is_null() { DeleteDC(dc); return None; }
+                SelectObject(dc, bmp as HGDIOBJ);
+                let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, (c * c * 4) as usize);
+                for py in 0..c {
+                    for px in 0..c {
+                        let mut fcnt = 0u32;
+                        let mut bcnt = 0u32;
+                        for sy in 0..N {
+                            for sx in 0..N {
+                                let lx = px as f32 + (sx as f32 + 0.5) / N as f32;
+                                let ly = py as f32 + (sy as f32 + 0.5) / N as f32;
+                                // 镜像到「左上角」坐标系：dx/dy 是到两条外边的距离
+                                let dx = if mirror_x { cf - lx } else { lx };
+                                let dy = if mirror_y { cf - ly } else { ly };
+                                let ax = dx - r;
+                                let ay = dy - r;
+                                let d2 = ax * ax + ay * ay;
+                                let inside_outer = dx >= r || dy >= r || d2 <= r * r;
+                                if !inside_outer { continue; }
+                                let inside_inner = if has_b {
+                                    let ri = (r - 1.0).max(0.0);
+                                    dx >= 1.0 && dy >= 1.0
+                                        && (dx >= r || dy >= r || d2 <= ri * ri)
+                                } else { true };
+                                if inside_inner { fcnt += 1; } else { bcnt += 1; }
+                            }
+                        }
+                        let idx = ((py * c + px) * 4) as usize;
+                        let total = (fcnt + bcnt) as f32;
+                        // 预乘 alpha：每个子样本按它的颜色累加，未覆盖样本贡献 0
+                        pixels[idx] = ((fcnt as f32 * fb + bcnt as f32 * bb) * inv).round().min(255.0) as u8;
+                        pixels[idx + 1] = ((fcnt as f32 * fg + bcnt as f32 * bg) * inv).round().min(255.0) as u8;
+                        pixels[idx + 2] = ((fcnt as f32 * fr + bcnt as f32 * br) * inv).round().min(255.0) as u8;
+                        pixels[idx + 3] = (total * inv * 255.0).round().min(255.0) as u8;
+                    }
+                }
+                out[corner] = Sprite { dc, _bmp: bmp };
+            }
+        }
+        Some(out)
+    }
+
+    /// 画一个抗锯齿圆角矩形（可选 1px 描边）；返回 false 时调用方回退 GDI `RoundRect`。
+    pub fn round_rect(dc: HDC, x: i32, y: i32, w: i32, h: i32, radius: i32,
+                      fill: COLORREF, border: Option<COLORREF>) -> bool {
+        if w <= 0 || h <= 0 || radius <= 0 || dc == 0 { return false; }
+        let Some(a) = apis() else { return false; };
+        let r = radius.min(w / 2).min(h / 2);
+        if r <= 0 { return false; }
+        let c = (r + 1).min(w / 2).min(h / 2).max(1);
+        let key = SpriteKey { c, r, fill, border: border.unwrap_or(0), has_border: border.is_some() };
+        let sprites = SPRITES.with(|cell| {
+            let mut m = cell.borrow_mut();
+            if let Some(sp) = m.get(&key) { return Some(*sp); }
+            match build_sprites(key) {
+                Some(sp) => { m.insert(key, sp); Some(sp) }
+                None => None,
+            }
+        });
+        let Some(sprites) = sprites else { return false; };
+        let right = x + w;
+        let bottom = y + h;
+        unsafe {
+            let fill_br = super::cached_brush(fill);
+            // 中间十字填充（四角贴图之外的全部区域）
+            if right - c > x + c {
+                let mid = RECT::new(x + c, y, right - c, bottom);
+                FillRect(dc, &mid, fill_br);
+            }
+            if bottom - c > y + c {
+                let left_mid = RECT::new(x, y + c, x + c, bottom - c);
+                FillRect(dc, &left_mid, fill_br);
+                let right_mid = RECT::new(right - c, y + c, right, bottom - c);
+                FillRect(dc, &right_mid, fill_br);
+            }
+            // 四条直边描边
+            if let Some(bc) = border {
+                let border_br = super::cached_brush(bc);
+                if right - c > x + c {
+                    let top = RECT::new(x + c, y, right - c, y + 1);
+                    FillRect(dc, &top, border_br);
+                    let bot = RECT::new(x + c, bottom - 1, right - c, bottom);
+                    FillRect(dc, &bot, border_br);
+                }
+                if bottom - c > y + c {
+                    let left = RECT::new(x, y + c, x + 1, bottom - c);
+                    FillRect(dc, &left, border_br);
+                    let right_b = RECT::new(right - 1, y + c, right, bottom - c);
+                    FillRect(dc, &right_b, border_br);
+                }
+            }
+            let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+            let pos = [(x, y), (right - c, y), (x, bottom - c), (right - c, bottom - c)];
+            for (i, sp) in sprites.iter().enumerate() {
+                (a.alpha_blend)(dc, pos[i].0, pos[i].1, c, c, sp.dc, 0, 0, c, c, bf);
+            }
+        }
+        true
+    }
+
+    /// 独立画抗锯齿圆（内部临时创建 Graphics，供测试/无 Painter 场景使用）。
+    #[cfg(test)]
+    pub fn fill_circle(dc: HDC, cx: i32, cy: i32, d: i32,
+                       fill: COLORREF, stroke: Option<(COLORREF, i32)>) -> bool {
+        let g = create_graphics(dc);
+        if g.is_null() { return false; }
+        let ok = fill_circle_with(g, cx, cy, d, fill, stroke);
+        delete_graphics(g);
+        ok
     }
 }
 
@@ -863,6 +1091,43 @@ mod tests {
 
             // 16ms 一帧的预算里，绘制应占用很小一部分；超过 4ms 说明又退回了逐对象创建
             assert!(per < 4.0, "单帧绘制 {:.2}ms，超过 4ms 预算（{} 帧共 {}ms）", per, frames, total);
+        }
+    }
+
+    #[test]
+    fn round_rect_is_antialiased() {
+        // 圆角四角必须有半透明过渡像素（纯 GDI RoundRect 只有背景/填充两种硬颜色 → 锯齿）
+        unsafe {
+            // 注意：必须用屏幕 DC 创建兼容位图，用内存 DC 建出来的是 1bpp 单色位图
+            let screen = GetDC(0);
+            let dc = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, 40, 30);
+            let old = SelectObject(dc, bmp as HGDIOBJ);
+            let mut p = Painter::new(dc, 1.0);
+            let bg = rgb(0x00, 0x00, 0x00);
+            let fill = c::PANEL;
+            let border = c::BORDER;
+            p.fill(RECT::new(0, 0, 40, 30), bg);
+            // w=32,h=24,radius=4，放在 (4,3)
+            p.round(RECT::new(4, 3, 36, 27), 4, fill, Some(border));
+            let mut blended = 0;
+            for y in 2..10 {
+                for x in 3..12 {
+                    let px = GetPixel(p.dc, x, y);
+                    if px != bg && px != fill && px != border { blended += 1; }
+                }
+            }
+            // 外角（完全在圆角外）应保持背景，中心应为填充色
+            let corner = GetPixel(p.dc, 4, 3);
+            let center = GetPixel(p.dc, 20, 15);
+            drop(p);
+            SelectObject(dc, old);
+            DeleteObject(bmp as HGDIOBJ);
+            DeleteDC(dc);
+            ReleaseDC(0, screen);
+            assert!(blended > 0, "圆角没有任何抗锯齿过渡像素");
+            assert_eq!(corner, bg, "圆角外侧应透明（露出背景）");
+            assert_eq!(center, fill, "控件中心应为填充色，实际 {:06X} 期望 {:06X}", center, fill);
         }
     }
 

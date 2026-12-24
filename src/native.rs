@@ -507,11 +507,44 @@ extern "system" {
 }
 
 // ---- gdi32 ----
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BITMAPINFOHEADER {
+    pub biSize: u32,
+    pub biWidth: i32,
+    pub biHeight: i32,
+    pub biPlanes: u16,
+    pub biBitCount: u16,
+    pub biCompression: u32,
+    pub biSizeImage: u32,
+    pub biXPelsPerMeter: i32,
+    pub biYPelsPerMeter: i32,
+    pub biClrUsed: u32,
+    pub biClrImportant: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BITMAPINFO {
+    pub bmiHeader: BITMAPINFOHEADER,
+    pub bmiColors: [u32; 1],
+}
+/// AlphaBlend 的混合参数（SourceConstantAlpha=255 + AC_SRC_ALPHA 表示逐像素 alpha）。
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BLENDFUNCTION {
+    pub BlendOp: u8,
+    pub BlendFlags: u8,
+    pub SourceConstantAlpha: u8,
+    pub AlphaFormat: u8,
+}
+
 #[link(name = "gdi32")]
 #[allow(dead_code)]
 extern "system" {
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
     pub fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
+    pub fn CreateDIBSection(hdc: HDC, pbmi: *const BITMAPINFO, usage: u32,
+        ppvBits: *mut *mut c_void, hSection: HANDLE, offset: u32) -> HBITMAP;
     pub fn CreateSolidBrush(crColor: COLORREF) -> HBRUSH;
     pub fn CreatePen(iStyle: i32, cWidth: i32, crColor: COLORREF) -> HPEN;
     pub fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
@@ -537,6 +570,7 @@ extern "system" {
     pub fn CreateDCW(lpszDriver: *const u16, lpszDevice: *const u16, lpszPort: *const u16, pData: *const c_void) -> HDC;
     pub fn GetDeviceGammaRamp(hdc: HDC, lpRamp: *mut RAMP) -> BOOL;
     pub fn SetDeviceGammaRamp(hdc: HDC, lpRamp: *const RAMP) -> BOOL;
+    pub fn GetPixel(hdc: HDC, x: i32, y: i32) -> u32;
 }
 
 // ---- kernel32 ----
