@@ -49,6 +49,8 @@ pub struct WindowCtx {
     pub resizing: bool,
     pub resize_start_cursor: POINT,
     pub resize_start_size: (i32, i32),
+    /// 上次应用缩放时刻（QPC），用于把高刷鼠标的输入合并到 ~60Hz，避免逐事件重排/重绘
+    pub resize_qpc: i64,
 }
 
 impl WindowCtx {
@@ -63,6 +65,7 @@ impl WindowCtx {
             resizing: false,
             resize_start_cursor: POINT::default(),
             resize_start_size: (0, 0),
+            resize_qpc: 0,
         }
     }
     pub fn px(&self, v: i32) -> i32 { s_at(v, self.scale) }
@@ -175,7 +178,31 @@ fn begin_resize(ctx: &mut WindowCtx, hwnd: HWND, cursor_screen: POINT) {
     ctx.resizing = true;
     ctx.resize_start_cursor = cursor_screen;
     ctx.resize_start_size = (wr.width(), wr.height());
+    ctx.resize_qpc = 0;
     unsafe { SetCapture(hwnd); }
+}
+
+/// 把当前鼠标位移应用到窗口尺寸（等比、受 min/max 限制），并同步完成整帧重绘。
+/// 关键：SetWindowPos 用 SWP_NOCOPYBITS 不保留旧画面，随后 Invalidate + UpdateWindow
+/// 同步画完新一帧再返回消息循环——否则快速拖动时 WM_PAINT 会被鼠标消息饿死，
+/// 窗口表面停留在被拉伸的旧画面上，看起来就是严重撕裂/拖影。
+fn apply_resize(ctx: &mut WindowCtx, hwnd: HWND) {
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt); }
+    let dx = pt.x - ctx.resize_start_cursor.x;
+    let dy = pt.y - ctx.resize_start_cursor.y;
+    let (nw, nh) = resized_size(
+        ctx.resize_start_size,
+        (ctx.px(ctx.min_w), ctx.px(ctx.min_h)),
+        (ctx.px(ctx.max_w), ctx.px(ctx.max_h)),
+        dx, dy);
+    unsafe {
+        SetWindowPos(hwnd, NULL, 0, 0, nw, nh,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        InvalidateRect(hwnd, std::ptr::null(), FALSE);
+        UpdateWindow(hwnd);
+    }
+    ctx.resize_qpc = qpc_now();
 }
 
 /// 根据控件类型决定悬停光标：可点击控件显示手型（IDC_HAND），拉伸角显示斜向双箭头。
@@ -262,6 +289,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         WM_CAPTURECHANGED => {
             // 捕获被系统收走（例如 Alt+Tab 切走）时结束拖拽缩放，避免状态卡住
             ctx.resizing = false;
+            ctx.resize_qpc = 0;
             return 0;
         }
         WM_PAINT => {
@@ -329,7 +357,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_LBUTTONUP => {
             if ctx.resizing {
+                // 补一次最终位置（可能被 15ms 节流丢掉最后一帧），并同步画完整帧
+                apply_resize(ctx, hwnd);
                 ctx.resizing = false;
+                ctx.resize_qpc = 0;
                 ReleaseCapture();
                 return 0;
             }
@@ -364,18 +395,12 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_MOUSEMOVE => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
-            // 拖拽右下角缩放中：按鼠标位移等比调整窗口尺寸（受 min/max 限制）
+            // 拖拽右下角缩放中：按 ~60Hz 合并输入，每个应用帧都同步重绘（避免撕裂/拖影）
             if ctx.resizing {
-                let mut pt = POINT::default();
-                GetCursorPos(&mut pt);
-                let dx = pt.x - ctx.resize_start_cursor.x;
-                let dy = pt.y - ctx.resize_start_cursor.y;
-                let (nw, nh) = resized_size(
-                    ctx.resize_start_size,
-                    (ctx.px(ctx.min_w), ctx.px(ctx.min_h)),
-                    (ctx.px(ctx.max_w), ctx.px(ctx.max_h)),
-                    dx, dy);
-                SetWindowPos(hwnd, NULL, 0, 0, nw, nh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                if ctx.resize_qpc != 0 && qpc_ms(qpc_now() - ctx.resize_qpc) < 15.0 {
+                    return 0;
+                }
+                apply_resize(ctx, hwnd);
                 return 0;
             }
             // 登记「鼠标离开窗口」通知，用于清除 hover 高亮
@@ -573,6 +598,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 }
             }
             relayout(ctx, w, h);
+            // 尺寸变化后显式请求重绘（配合 SetWindowPos 的同步 UpdateWindow，避免残影/撕裂）
+            InvalidateRect(hwnd, std::ptr::null(), FALSE);
             return 0;
         }
         WM_MOVE => {
