@@ -89,22 +89,22 @@ fn center_window(hwnd: HWND, w: i32, h: i32) {
             w, h, SWP_NOACTIVATE);
     }
 }
-/// 对应各窗口的 `ApplySavedSize()`：只有宽高都 >= MinWidth/MinHeight 才采用，
-/// 采用时宽度取 min(保存宽度, 上限)，高度按固定宽高比回算（上游不允许自由拉伸）。
+/// 对应各窗口的 `ApplySavedSize()`：宽高都 >= MinWidth/MinHeight 时采用保存的尺寸
+/// （宽、高各自独立，可自由缩放，最大 4096 逻辑像素）；否则用默认尺寸。
 fn saved_size(kind: WindowKind) -> (i32, i32) {
     let st = &app::app().settings;
-    let (sw, sh, min_w, min_h, ratio, cap): (f64, f64, f64, f64, f64, f64) = match kind {
-        WindowKind::ScheduleDialog => (st.schedule_dialog_width, st.schedule_dialog_height, 320.0, 280.0, 320.0 / 290.0, 500.0),
-        WindowKind::MinDialog => (st.min_brightness_dialog_width, st.min_brightness_dialog_height, 300.0, 260.0, 300.0 / 260.0, 450.0),
-        WindowKind::InfoWindow => (st.app_info_window_width, st.app_info_window_height, 320.0, 394.0, 320.0 / 394.0, 480.0),
-        WindowKind::Warning => (st.warning_message_width, st.warning_message_height, 300.0, 150.0, 300.0 / 150.0, 450.0),
-        _ => (320.0, 280.0, 320.0, 280.0, 320.0 / 290.0, 500.0),
+    let (sw, sh, min_w, min_h, def_w, def_h): (f64, f64, f64, f64, f64, f64) = match kind {
+        WindowKind::ScheduleDialog => (st.schedule_dialog_width, st.schedule_dialog_height, 320.0, 280.0, 320.0, 280.0),
+        WindowKind::MinDialog => (st.min_brightness_dialog_width, st.min_brightness_dialog_height, 300.0, 260.0, 300.0, 260.0),
+        WindowKind::InfoWindow => (st.app_info_window_width, st.app_info_window_height, 320.0, 394.0, 320.0, 394.0),
+        WindowKind::Warning => (st.warning_message_width, st.warning_message_height, 300.0, 150.0, 300.0, 150.0),
+        _ => (320.0, 280.0, 320.0, 280.0, 320.0, 280.0),
     };
     if sw >= min_w && sh >= min_h {
-        let cw = sw.min(cap);
-        (cw.round() as i32, (cw / ratio).round() as i32)
+        (sw.min(ui::MAX_WINDOW_W as f64).round() as i32,
+         sh.min(ui::MAX_WINDOW_H as f64).round() as i32)
     } else {
-        (min_w as i32, (min_w / ratio).round() as i32)
+        (def_w as i32, def_h as i32)
     }
 }
 
@@ -180,10 +180,10 @@ pub fn show_schedule(edit: Option<usize>) {
     let (cw, ch) = saved_size(WindowKind::ScheduleDialog);
     let l = i18n::L;
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustSchedule", l.schedule_title, cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::ScheduleDialog, l.schedule_title, true); c.bg = c::BG; c.resizable = true; c.min_w = 320; c.min_h = 280; c.max_w = 500; c.max_h = 453; c });
+        || { let mut c = WindowCtx::new(WindowKind::ScheduleDialog, l.schedule_title, true); c.bg = c::BG; c.resizable = true; c.min_w = 320; c.min_h = 280; c.max_w = ui::MAX_WINDOW_W; c.max_h = ui::MAX_WINDOW_H; c });
 }
 
-pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
+pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, h: i32) {
     let l = i18n::L;
     ctx.title = l.schedule_title.to_string();
     let a = app::app();
@@ -243,7 +243,7 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let mut btn = mk(ctx, ID_SCH_ADD, (w - bw) / 2, 218, bw, 25, Kind::Button(label));
     btn.enabled = !conflict;
     ctx.ui.widgets.push(btn);
-    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 274, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
 }
 
 fn pick_number(hwnd: HWND, values: &[u32], current: u32) -> u32 {
@@ -425,10 +425,10 @@ pub fn show_min() {
     let (cw, ch) = saved_size(WindowKind::MinDialog);
     let l = i18n::L;
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustMin", "ProperDim", cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::MinDialog, l.min_title, true); c.bg = c::BG; c.resizable = true; c.min_w = 300; c.min_h = 260; c.max_w = 450; c.max_h = 390; c });
+        || { let mut c = WindowCtx::new(WindowKind::MinDialog, l.min_title, true); c.bg = c::BG; c.resizable = true; c.min_w = 300; c.min_h = 260; c.max_w = ui::MAX_WINDOW_W; c.max_h = ui::MAX_WINDOW_H; c });
 }
 
-pub fn layout_min(ctx: &mut WindowCtx, w: i32, _h: i32) {
+pub fn layout_min(ctx: &mut WindowCtx, w: i32, h: i32) {
     let l = i18n::L;
     ctx.title = l.min_title.to_string();
     let v = app::app().scratch.min_value;
@@ -454,7 +454,7 @@ pub fn layout_min(ctx: &mut WindowCtx, w: i32, _h: i32) {
     ctx.ui.widgets.push(note);
     ctx.ui.widgets.push(mk(ctx, ID_MIN_OK, 40, 198, 100, 25, Kind::Button(l.min_ok.into())));
     ctx.ui.widgets.push(mk(ctx, ID_MIN_CANCEL, 160, 198, 100, 25, Kind::Button(l.min_cancel.into())));
-    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 246, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
 }
 
 pub fn on_min(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
@@ -517,10 +517,10 @@ pub fn show_info() {
     let (cw, ch) = saved_size(WindowKind::InfoWindow);
     let l = i18n::L;
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustInfo", l.info_title, cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::InfoWindow, l.info_title, true); c.bg = c::INFO_BG; c.resizable = true; c.min_w = 320; c.min_h = 394; c.max_w = 480; c.max_h = 591; c });
+        || { let mut c = WindowCtx::new(WindowKind::InfoWindow, l.info_title, true); c.bg = c::INFO_BG; c.resizable = true; c.min_w = 320; c.min_h = 394; c.max_w = ui::MAX_WINDOW_W; c.max_h = ui::MAX_WINDOW_H; c });
 }
 
-pub fn layout_info(ctx: &mut WindowCtx, w: i32, _h: i32) {
+pub fn layout_info(ctx: &mut WindowCtx, w: i32, h: i32) {
     let l = i18n::L;
     ctx.title = l.info_title.to_string();
     ctx.ui.clear();
@@ -547,7 +547,7 @@ pub fn layout_info(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let mut help = mk(ctx, ID_INFO_HELP, w - 70, 34, 62, 16, Kind::Link(l.info_help.into(), c::DIM));
     help.tag = "right nounderline".into();
     ctx.ui.widgets.push(help);
-    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 380, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
 }
 
 /// 关闭 Info 并「返回」：Info 可能是从 QuickDim / 托盘菜单打开的，
@@ -611,10 +611,10 @@ pub fn show_warning(title: &str, message: &str, ok_only: bool, custom: &str, act
     let hwnd = &mut a.hwnd_warning as *mut HWND;
     let (cw, ch) = saved_size(WindowKind::Warning);
     show_or_create(unsafe { &mut *hwnd }, "ProperDimRustWarning", title, cw, ch,
-        || { let mut c = WindowCtx::new(WindowKind::Warning, "", true); c.bg = c::BG; c.resizable = true; c.min_w = 300; c.min_h = 150; c.max_w = 450; c.max_h = 225; c });
+        || { let mut c = WindowCtx::new(WindowKind::Warning, "", true); c.bg = c::BG; c.resizable = true; c.min_w = 300; c.min_h = 150; c.max_w = ui::MAX_WINDOW_W; c.max_h = ui::MAX_WINDOW_H; c });
 }
 
-pub fn layout_warning(ctx: &mut WindowCtx, w: i32, _h: i32) {
+pub fn layout_warning(ctx: &mut WindowCtx, w: i32, h: i32) {
     let (title, message, ok_only, custom) = {
         let a = app::app();
         let sc = &a.scratch;
@@ -632,7 +632,7 @@ pub fn layout_warning(ctx: &mut WindowCtx, w: i32, _h: i32) {
         ctx.ui.widgets.push(mk(ctx, ID_WARN_YES, 60, 100, 75, 25, Kind::Button(l.warn_yes.into())));
         ctx.ui.widgets.push(mk(ctx, ID_WARN_NO, 160, 100, 75, 25, Kind::Button(l.warn_no.into())));
     }
-    ctx.ui.widgets.push(mk(ctx, 999, w - 14, 136, 12, 12, Kind::ResizeGrip));
+    ctx.ui.widgets.push(mk(ctx, 999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
 }
 
 pub fn on_warning(_ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {

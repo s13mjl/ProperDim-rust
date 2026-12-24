@@ -88,19 +88,20 @@ pub fn create_control_panel(_instance: HINSTANCE) -> HWND {
     ctx.bg = c::BG;
     ctx.min_w = 350;
     ctx.min_h = 200;
-    // 对应 ResizeThumb_DragDelta：最高 150%（525 宽）
-    ctx.max_w = 525;
-    ctx.max_h = 300;
+    // 自由缩放（宽高独立），最大允许到 4096 逻辑像素
+    ctx.max_w = ui::MAX_WINDOW_W;
+    ctx.max_h = ui::MAX_WINDOW_H;
     ctx.resizable = true;
     // 对应 WPF WindowStyle=None + ResizeMode=CanResize + ShowInTaskbar=true：
     // 需要任务栏按钮与最小化能力，因此不能是 TOOLWINDOW 弹窗
     ctx.win_style = WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU;
     let a = app::app();
-    // 对应 Window_Loaded：宽度上限 525、强制 350/200 宽高比。
+    // 对应 Window_Loaded：恢复上次保存的宽高（宽高各自独立，可自由缩放）。
     // 下限必须兜住历史坏配置（0/1），否则创建出 1px 窗口，进程在但看不见。
     let raw_cw = a.settings.control_panel_width;
-    let cw = if raw_cw < 200.0 { 350.0 } else { raw_cw.min(525.0) } as i32;
-    let ch = (cw as f64 / (350.0 / 200.0)).round() as i32;
+    let raw_ch = a.settings.control_panel_height;
+    let cw = if raw_cw < 200.0 { 350.0 } else { raw_cw.min(ui::MAX_WINDOW_W as f64) } as i32;
+    let ch = if raw_ch < 120.0 { 200.0 } else { raw_ch.min(ui::MAX_WINDOW_H as f64) } as i32;
     let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let (vx, vy, vw, vh) = unsafe {
         (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),

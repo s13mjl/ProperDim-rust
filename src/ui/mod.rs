@@ -150,25 +150,20 @@ pub fn get_ctx(hwnd: HWND) -> *mut WindowCtx {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx }
 }
 
-/// 根据鼠标位移计算等比缩放后的新尺寸（保持起始宽高比，并限制在 min/max 之间）。
-/// 取位移比例更大的那个轴作为缩放系数，这样往右下拖、往左上拖都跟手。
+/// 可缩放窗口允许拉到的最大逻辑尺寸：足够大（4K 级），同时避免极端病态值。
+pub const MAX_WINDOW_W: i32 = 4096;
+pub const MAX_WINDOW_H: i32 = 4096;
+
+/// 根据鼠标位移计算新的窗口尺寸：宽、高各自独立变化（自由缩放），
+/// 仅受各窗口自己的最小/最大尺寸限制。
 fn resized_size(start: (i32, i32), min: (i32, i32), max: (i32, i32), dx: i32, dy: i32) -> (i32, i32) {
-    let (sw, sh) = (start.0.max(1), start.1.max(1));
-    let sx = (sw + dx) as f64 / sw as f64;
-    let sy = (sh + dy) as f64 / sh as f64;
-    let mut scale = if (sx - 1.0).abs() >= (sy - 1.0).abs() { sx } else { sy };
-    if min.0 > 0 && min.1 > 0 {
-        let lo = (min.0 as f64 / sw as f64).max(min.1 as f64 / sh as f64);
-        if scale < lo { scale = lo; }
-    }
-    if max.0 > 0 && max.1 > 0 {
-        let hi = (max.0 as f64 / sw as f64).min(max.1 as f64 / sh as f64);
-        if scale > hi { scale = hi; }
-    }
-    scale = scale.max(0.1);
-    let nw = (sw as f64 * scale).round() as i32;
-    let nh = (sh as f64 * scale).round() as i32;
-    (nw, nh)
+    let mut nw = start.0 + dx;
+    let mut nh = start.1 + dy;
+    if min.0 > 0 { nw = nw.max(min.0); }
+    if min.1 > 0 { nh = nh.max(min.1); }
+    if max.0 > 0 { nw = nw.min(max.0); }
+    if max.1 > 0 { nh = nh.min(max.1); }
+    (nw.max(1), nh.max(1))
 }
 
 /// 开始手动拖拽缩放：记录按下时的屏幕光标位置与窗口物理尺寸，并捕获鼠标。
@@ -684,15 +679,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resize_is_proportional_and_clamped() {
-        // 往右下角拖：等比例放大到 120%
-        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), 70, 40), (420, 240));
-        // 只往下拖（纵向位移更大）也要跟手
-        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), 0, 20), (385, 220));
-        // 往左上拖超出下限：夹在最小尺寸
-        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), -300, -300), (350, 200));
-        // 超出上限：夹在最大尺寸，且保持 350:200 比例
-        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), 500, 500), (525, 300));
+    fn resize_is_free_and_clamped() {
+        // 宽高各自独立变化：只拖右边只变宽，只拖下边只变高
+        assert_eq!(resized_size((350, 200), (350, 200), (4096, 4096), 70, 0), (420, 200));
+        assert_eq!(resized_size((350, 200), (350, 200), (4096, 4096), 0, 60), (350, 260));
+        assert_eq!(resized_size((350, 200), (350, 200), (4096, 4096), 70, 40), (420, 240));
+        // 往左上拖超出下限：各自夹在最小尺寸
+        assert_eq!(resized_size((350, 200), (350, 200), (4096, 4096), -100, -50), (350, 200));
+        // 可以拉得很大（上限 4096 逻辑像素），超出上限时夹住
+        assert_eq!(resized_size((350, 200), (350, 200), (4096, 4096), 1200, 800), (1550, 1000));
+        assert_eq!(resized_size((350, 200), (350, 200), (4096, 4096), 10000, 10000), (4096, 4096));
     }
 
     #[test]
