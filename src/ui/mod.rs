@@ -761,7 +761,15 @@ pub fn show(hwnd: HWND) { if hwnd != NULL { unsafe { ShowWindow(hwnd, SW_SHOW); 
 /// 便捷构造控件（坐标按窗口所在显示器的 scale 换算成物理像素）
 pub fn mk(ctx: &WindowCtx, id: u32, x: i32, y: i32, cw: i32, ch: i32, kind: Kind) -> Widget {
     let sc = ctx.scale;
-    Widget::new(id, RECT::new(s_at(x, sc), s_at(y, sc), s_at(x + cw, sc), s_at(y + ch, sc)), kind)
+    let rect = RECT::new(s_at(x, sc), s_at(y, sc), s_at(x + cw, sc), s_at(y + ch, sc));
+    let mut w = Widget::new(id, rect, kind);
+    // 复选框/日程勾选框只有左侧方框本身可点击/悬停，右侧文字区域不再响应
+    if matches!(w.kind, Kind::CheckBox(..) | Kind::DayBox(..)) {
+        let bs = s_at(16, sc);
+        let top = rect.top + (rect.height() - bs) / 2;
+        w.hit_rect = Some(RECT::new(rect.left, top, rect.left + bs, top + bs));
+    }
+    w
 }
 
 #[cfg(test)]

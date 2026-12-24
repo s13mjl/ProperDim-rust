@@ -271,12 +271,15 @@ pub struct Widget {
     /// 鼠标按在按钮上但还没松开（对应 WPF 的 IsPressed）
     pub pressed: bool,
     pub tag: String,
+    /// 可点击区域（复选框/日程勾选框仅方框本身可点，不包含右侧文字区域）；None 表示整个 rect
+    pub hit_rect: Option<RECT>,
 }
 impl Widget {
     pub fn new(id: u32, rect: RECT, kind: Kind) -> Self {
         Widget { id, rect, kind, enabled: true, visible: true, hover: false,
-            pressed: false, tag: String::new() }
+            pressed: false, tag: String::new(), hit_rect: None }
     }
+    pub fn hit_area(&self) -> RECT { self.hit_rect.unwrap_or(self.rect) }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -354,7 +357,7 @@ impl Ui {
         if let Some(w) = self.get_mut(id) { w.visible = v; }
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.widgets.iter().rposition(|w| w.visible && w.enabled && w.rect.contains(x, y))
+        self.widgets.iter().rposition(|w| w.visible && w.enabled && w.hit_area().contains(x, y))
     }
 
     pub fn draw(&self, p: &mut Painter) {
