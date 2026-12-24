@@ -297,9 +297,11 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, h: i32) {
                 Kind::ComboItem(format!("{:02}", v), v == cur_val)));
         }
         if max_scroll > 0 {
-            ctx.ui.widgets.push(mk(ctx, ID_COMBO_SCROLL, x0 + pw - 10, py + 4, 8,
+            let mut sb = mk(ctx, ID_COMBO_SCROLL, x0 + pw - 10, py + 4, 8,
                 visible as i32 * COMBO_ROW_H - 4,
-                Kind::Slider { min: 0.0, max: max_scroll as f64, value: scroll as f64, vertical: true }));
+                Kind::Slider { min: 0.0, max: max_scroll as f64, value: scroll as f64, vertical: true });
+            sb.tag = format!("scrollbar {}", visible);
+            ctx.ui.widgets.push(sb);
         }
     }
 }

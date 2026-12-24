@@ -413,7 +413,12 @@ impl Ui {
                 self.capture = Some(id);
                 self.slider_click = true;
                 let r = self.widgets[i].rect;
-                let v = slider_value(r, x, y, min, max, vertical);
+                let v = if self.widgets[i].tag.starts_with("scrollbar") {
+                    // 滚动条：从上往下数值递增（与垂直滑块方向相反）
+                    scrollbar_value(r, y, min, max)
+                } else {
+                    slider_value(r, x, y, min, max, vertical)
+                };
                 self.set_value(id, v);
                 Event::Value(id, v)
             }
@@ -441,7 +446,11 @@ impl Ui {
                     Kind::Slider { min, max, vertical, .. } => (*min, *max, *vertical, w.rect),
                     _ => return Event::None,
                 };
-                let v = slider_value(r, x, y, min, max, vertical);
+                let v = if w.tag.starts_with("scrollbar") {
+                    scrollbar_value(r, y, min, max)
+                } else {
+                    slider_value(r, x, y, min, max, vertical)
+                };
                 self.set_value(cap, v);
                 return Event::Value(cap, v);
             }
@@ -481,6 +490,10 @@ impl Ui {
         let v = if tag == "fine" {
             let step = if delta > 0 { 0.01 } else { -0.01 };
             (value + step).clamp(min, max)
+        } else if tag.starts_with("scrollbar") {
+            // 滚轮每格滚动 1 项：向上滚内容向下（数值减小），向下滚数值增大（滑块向下走）
+            let step = if delta > 0 { -1.0 } else { 1.0 };
+            (value + step).clamp(min, max)
         } else {
             let cur = (value * 100.0).round() as i32;
             let mut pct = if fine_key {
@@ -517,6 +530,15 @@ fn slider_value(r: RECT, x: i32, y: i32, min: f64, max: f64, vertical: bool) -> 
         (x - r.left - pad) as f64 / w as f64
     };
     min + t.clamp(0.0, 1.0) * (max - min)
+}
+
+/// 滚动条（tag 以 "scrollbar" 开头）的点击/拖动取值：从轨道顶部到底部数值递增，
+/// 与常规滚动条方向一致（向下滚动 → 数值增大 → 滑块往下走）。
+fn scrollbar_value(r: RECT, y: i32, min: f64, max: f64) -> f64 {
+    let pad = 2;
+    let h = (r.height() - pad * 2).max(1);
+    let t = ((y - r.top - pad) as f64 / h as f64).clamp(0.0, 1.0);
+    min + t * (max - min)
 }
 
 fn draw_widget(p: &mut Painter, w: &Widget, focused: bool, hotkey_recording: bool) {
@@ -592,6 +614,31 @@ fn draw_widget(p: &mut Painter, w: &Widget, focused: bool, hotkey_recording: boo
             p.text(s, r, col, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::Slider { min, max, value, vertical } => {
+            // 自定义滚动条（小时/分钟下拉列表）：细长圆角轨道 + 按比例长度的滑块，
+            // 替代原先突兀的圆形滑块（且方向与常规滚动一致：向下滚滑块向下走）。
+            if w.tag.starts_with("scrollbar") && *vertical {
+                let vis: f64 = w.tag.strip_prefix("scrollbar")
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(8.0).max(1.0);
+                let track_top = r.top + 2;
+                let track_bot = r.bottom - 2;
+                let track_h = (track_bot - track_top).max(8);
+                let sw = p.px(4);
+                let cx = (r.left + r.right) / 2;
+                p.round(RECT::new(cx - sw / 2, track_top, cx + sw / 2, track_bot),
+                    2, rgb(0x2A, 0x2A, 0x2F), None);
+                let span = (*max - *min).max(1e-9);
+                let frac = ((*value - min) / span).clamp(0.0, 1.0);
+                let total = span + vis;
+                let min_thumb = (12.0 * p.scale).round() as i32;
+                let thumb_h = (((track_h as f64) * (vis / total).clamp(0.0, 1.0)).round() as i32)
+                    .clamp(min_thumb.min(track_h), track_h);
+                let ty = track_top + (((track_h - thumb_h) as f64) * frac).round() as i32;
+                let thumb_col = if hot { c::LIGHT } else { rgb(0x8A, 0x8A, 0x92) };
+                p.round(RECT::new(cx - sw / 2 - 1, ty, cx + sw / 2 + 1, ty + thumb_h),
+                    2, thumb_col, None);
+                return;
+            }
             let t = if (*max - *min).abs() < 1e-9 { 0.0 } else { (value - min) / (max - min) };
             let track_fill = if hot { c::HOVER } else { c::TRACK };
             let thumb_fill = if dim { c::DIM } else if hot { c::WHITE } else { c::THUMB };
