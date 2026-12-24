@@ -602,8 +602,11 @@ fn draw_widget(p: &mut Painter, w: &Widget, focused: bool, hotkey_recording: boo
             if *checked {
                 let cx = (br.left + br.right) / 2;
                 let cy = (br.top + br.bottom) / 2;
-                p.line(cx - p.px(4), cy, cx - p.px(1), cy + p.px(3), c::WHITE, p.px(2));
-                p.line(cx - p.px(1), cy + p.px(3), cx + p.px(4), cy - p.px(3), c::WHITE, p.px(2));
+                // 抗锯齿矢量勾号（8×8 超采样预乘 alpha 贴图 + AlphaBlend）；不可用时回退 GDI 折线
+                if !gp::draw_checkmark(p.dc, br, c::WHITE) {
+                    p.line(cx - p.px(4), cy, cx - p.px(1), cy + p.px(3), c::WHITE, p.px(2));
+                    p.line(cx - p.px(1), cy + p.px(3), cx + p.px(4), cy - p.px(3), c::WHITE, p.px(2));
+                }
             }
             let tr = RECT::new(br.right + p.px(5), r.top, r.right, r.bottom);
             let text_col = if dim { c::DIM } else if hot { c::WHITE } else { c::LIGHT };
@@ -990,6 +993,7 @@ pub mod gp {
 
     thread_local! {
         static SPRITES: RefCell<HashMap<SpriteKey, [Sprite; 4]>> = RefCell::new(HashMap::new());
+        static CHECK_SPRITES: RefCell<HashMap<(i32, u32), Sprite>> = RefCell::new(HashMap::new());
     }
 
     /// 用 4×4 超采样生成某个圆角矩形的 4 个角贴图（TL/TR/BL/BR，预乘 alpha）。
@@ -1067,6 +1071,91 @@ pub mod gp {
             }
         }
         Some(out)
+    }
+
+    fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        let vx = bx - ax;
+        let vy = by - ay;
+        let wx = px - ax;
+        let wy = py - ay;
+        let t = ((wx * vx + wy * vy) / (vx * vx + vy * vy).max(1e-6)).clamp(0.0, 1.0);
+        let dx = px - (ax + t * vx);
+        let dy = py - (ay + t * vy);
+        (dx * dx + dy * dy).sqrt()
+    }
+
+    /// 生成抗锯齿勾号贴图（圆头粗折线，8×8 超采样，预乘 alpha）。
+    fn build_check_sprite(s: i32, color: COLORREF) -> Option<Sprite> {
+        if s <= 0 { return None; }
+        let cr = (color & 0xFF) as f32;
+        let cg = ((color >> 8) & 0xFF) as f32;
+        let cb = ((color >> 16) & 0xFF) as f32;
+        let sf = s as f32;
+        let (ax, ay) = (0.24 * sf, 0.53 * sf);
+        let (bx, by) = (0.43 * sf, 0.72 * sf);
+        let (cx, cy) = (0.77 * sf, 0.29 * sf);
+        let half_w = (0.072 * sf).max(1.0);
+        const N: i32 = 8;
+        let inv = 1.0f32 / (N * N) as f32;
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = s;
+        bmi.bmiHeader.biHeight = -s;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = 0;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        unsafe {
+            let dc = CreateCompatibleDC(NULL);
+            if dc == 0 { return None; }
+            let bmp = CreateDIBSection(dc, &bmi, 0, &mut bits, 0, 0);
+            if bmp == 0 || bits.is_null() { DeleteDC(dc); return None; }
+            SelectObject(dc, bmp as HGDIOBJ);
+            let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, (s * s * 4) as usize);
+            for py in 0..s {
+                for px in 0..s {
+                    let mut cnt = 0u32;
+                    for sy in 0..N {
+                        for sx in 0..N {
+                            let x = px as f32 + (sx as f32 + 0.5) / N as f32;
+                            let y = py as f32 + (sy as f32 + 0.5) / N as f32;
+                            let d1 = dist_to_segment(x, y, ax, ay, bx, by);
+                            let d2 = dist_to_segment(x, y, bx, by, cx, cy);
+                            if d1.min(d2) <= half_w { cnt += 1; }
+                        }
+                    }
+                    let cov = cnt as f32 * inv;
+                    let idx = ((py * s + px) * 4) as usize;
+                    pixels[idx] = (cb * cov).round().min(255.0) as u8;
+                    pixels[idx + 1] = (cg * cov).round().min(255.0) as u8;
+                    pixels[idx + 2] = (cr * cov).round().min(255.0) as u8;
+                    pixels[idx + 3] = (cov * 255.0).round().min(255.0) as u8;
+                }
+            }
+            Some(Sprite { dc, _bmp: bmp })
+        }
+    }
+
+    /// 在 dc 的 box 区域画一个抗锯齿勾号；返回 false 表示不可用（调用方回退 GDI）。
+    pub fn draw_checkmark(dc: HDC, area: RECT, color: COLORREF) -> bool {
+        let s = area.width().min(area.height());
+        if dc == 0 || s <= 0 { return false; }
+        let Some(a) = apis() else { return false; };
+        let key = (s, color);
+        let sprite = CHECK_SPRITES.with(|cell| {
+            let mut m = cell.borrow_mut();
+            if let Some(sp) = m.get(&key) { return Some(*sp); }
+            match build_check_sprite(s, color) {
+                Some(sp) => { m.insert(key, sp); Some(sp) }
+                None => None,
+            }
+        });
+        let Some(sp) = sprite else { return false; };
+        let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+        unsafe {
+            (a.alpha_blend)(dc, area.left, area.top, s, s, sp.dc, 0, 0, s, s, bf);
+        }
+        true
     }
 
     /// 画一个抗锯齿圆角矩形（可选 1px 描边）；返回 false 时调用方回退 GDI `RoundRect`。
