@@ -115,6 +115,11 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
     }
     let h = *slot;
     if h == NULL { return; }
+    // 窗口可能早已创建：标题跟随当前界面语言更新
+    unsafe {
+        let t = wide(title);
+        SetWindowTextW(h, t.as_ptr());
+    }
     // 先移到所有者窗口所在显示器（跨 DPI 时系统会发 WM_DPICHANGED 重算尺寸与布局）
     center_window(h, s(cw), s(ch));
     let mut cr = RECT::default();
@@ -180,6 +185,7 @@ pub fn show_schedule(edit: Option<usize>) {
 
 pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
+    ctx.title = l.schedule_title.to_string();
     let a = app::app();
     let (hour, minute) = a.scratch.sch_time;
     let (pm, is24, brightness, days, sch_min) = (a.scratch.sch_pm, a.scratch.sch_24h,
@@ -424,6 +430,7 @@ pub fn show_min() {
 
 pub fn layout_min(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
+    ctx.title = l.min_title.to_string();
     let v = app::app().scratch.min_value;
     ctx.ui.clear();
     ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 45, 0, 45, 30, Kind::CloseButton("✕".into())));
@@ -515,6 +522,7 @@ pub fn show_info() {
 
 pub fn layout_info(ctx: &mut WindowCtx, w: i32, _h: i32) {
     let l = i18n::L;
+    ctx.title = l.info_title.to_string();
     ctx.ui.clear();
     ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 40, 0, 40, 30, Kind::CloseButton("✕".into())));
     // 图标（对应 AppInfoWindow 里 65×65 的 Image）

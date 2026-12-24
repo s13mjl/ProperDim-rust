@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-24
+
+### Added
+- Options（选项）页新增语言切换：点选「中文 / English」即时切换全部界面文案与字体，无需重启
+- 所选语言写入 `settings.json` 的 `Language` 字段（`"zh"` / `"en"`），每次退出时随配置保存；未设置时跟随 Windows 显示语言
+- 用户指南 `ProperDim_README.txt` 随当前界面语言释放 / 切换（用户自行修改过的文件不覆盖）
+- 新增 2 项测试（语言解析优先级、Language 字段 JSON 往返），共 35 项
+
+### Changed
+- 中英文改由运行时切换，单个 `ProperDim.exe` 同时支持两种语言（移除 `--features zh` 编译开关与 `ProperDim-zh-CN.exe` 双资产）
+- 删除 `zh-CN` 分支，源码统一在 `master`
+- CI / Release 工作流简化为单 exe + `SHA256SUMS.txt`；Release 工作流支持手动触发（workflow_dispatch）
+
 ## [1.5.1] - 2026-12-24
 
 ### Added

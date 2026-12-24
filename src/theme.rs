@@ -38,7 +38,8 @@ pub mod c {
 /// 亮度动画 60fps 时每秒上千次 GDI 对象创建/销毁，是拖动与动画卡顿的主因。
 /// 这里把字体/画刷/画笔/后备缓冲全部按窗口线程缓存，尺寸变化时才重建。
 struct GdiCache {
-    fonts: HashMap<i32, HFONT>,
+    /// 键为 (像素高度, 字重, 是否中文)：运行时切换语言后字体也要跟着换
+    fonts: HashMap<(i32, i32, bool), HFONT>,
     brushes: HashMap<u32, HBRUSH>,
     pens: HashMap<(u32, i32), HPEN>,
     dash_pens: HashMap<u32, HPEN>,
@@ -54,9 +55,9 @@ thread_local! {
 fn cached_font(px: i32, weight: i32) -> HFONT {
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let key = px * 1000 + weight;
+        let key = (px, weight, crate::i18n::is_zh());
         if let Some(&f) = c.fonts.get(&key) { return f; }
-        // 中文版用「微软雅黑 UI」：Segoe UI 没有中文字形，会走字体链接，中文发虚
+        // 中文界面用「微软雅黑 UI」：Segoe UI 没有中文字形，会走字体链接，中文发虚
         let face = wide(crate::i18n::L.font_face);
         let h = unsafe {
             CreateFontW(-px.max(1), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,

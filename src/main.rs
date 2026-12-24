@@ -76,6 +76,8 @@ fn main() {
 
     let args: Vec<String> = std::env::args().collect();
     let cli = parse_cli(&args);
+    // 先按系统显示语言初始化（--help 与启动早期错误提示用），读完配置后再以 Language 字段为准
+    i18n::set_language(i18n::resolve_zh("", unsafe { GetUserDefaultUILanguage() }));
     if cli.help {
         unsafe {
             let t = wide(i18n::L.help_text);
@@ -128,13 +130,18 @@ fn main() {
     // 3. DPI（对应 app.manifest 的 PerMonitorV2）
     unsafe { SetProcessDpiAwarenessContext(-4isize); }
 
-    app::ensure_readme();
-
     let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
     // 此时还不知道 DPI，先占位；算出 scale 后再按物理像素加载真正的图标
     let icon = NULL;
     let extra_apis = ExtraApis::load();
     config::set_msix(extra_apis.is_msix());
+
+    // 界面语言：settings.json 的 Language 优先，未设置（或无法识别）时跟随 Windows 显示语言。
+    // 必须在释放帮助文件、创建任何窗口之前确定。
+    let settings = config::load();
+    let system_langid = unsafe { GetUserDefaultUILanguage() };
+    i18n::set_language(i18n::resolve_zh(&settings.language, system_langid));
+    app::ensure_readme();
     // 亮度动画用 16ms 定时器；默认 15.6ms 的时钟粒度会让帧间隔忽长忽短（观感一卡一卡）
     let time_period = if let Some(f) = extra_apis.time_begin {
         unsafe { f(1); }
@@ -146,7 +153,7 @@ fn main() {
     // 4. 控制器窗口（对应隐藏的 MainWindow / TaskbarIcon 宿主）
     let cls = {
         let mut app_stub = App {
-            settings: config::load(),
+            settings,
             backend: backend::create_backend(demo),
             icon, icon_large: NULL, scale: 1.0, instance,
             hwnd_controller: NULL, hwnd_panel: NULL, hwnd_tray_menu: NULL,

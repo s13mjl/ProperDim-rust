@@ -3,9 +3,9 @@
 把 [ProperDim](https://github.com/crustyoldhuman/ProperDim)（C# / WPF 的屏幕调光工具）用 **Rust + 纯 Win32 / GDI** 重写了一遍：
 零第三方 crate、单个 exe、常驻内存约 15 MB，不需要 .NET 运行时。
 
-> **语言切换**：同一份源码构建出两个版本 —— 默认英文界面（`ProperDim.exe`），
-> `--features zh` 为简体中文界面（`ProperDim-zh-CN.exe`，文案表在 `src/i18n.rs`，字体换成「微软雅黑 UI」）。
-> Release 里两个 exe 同源同提交，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+> **语言切换**：单个 exe 同时内置中英文界面（文案表在 `src/i18n.rs`）—— 在控制面板的 **选项（Options）** 页点选「中文 / English」即可即时切换；
+> 选择结果写入 `settings.json` 的 `Language` 字段，并在每次退出时保存；从未选择过时跟随 Windows 显示语言。中文界面自动使用「微软雅黑 UI」字体。
+> 变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ![控制面板](preview/frontend.png)
 
@@ -21,15 +21,14 @@
 
 ## 下载
 
-到 [Releases](https://github.com/s13mjl/ProperDim-rust/releases) 下载后双击就能用，两个版本功能完全一致，只是界面语言不同：
+到 [Releases](https://github.com/s13mjl/ProperDim-rust/releases) 下载后双击就能用：
 
-| 文件 | 界面 | 构建方式 |
-|---|---|---|
-| `ProperDim.exe` | English | `cargo build --release --offline` |
-| `ProperDim-zh-CN.exe` | 简体中文 | `cargo build --release --offline --features zh` |
-| `SHA256SUMS.txt` | — | 两个 exe 的 SHA-256 校验值（与 Release 资产一同发布） |
+| 文件 | 说明 |
+|---|---|
+| `ProperDim.exe` | 单 exe，内置中文 / English 界面，Options 页随时切换 |
+| `SHA256SUMS.txt` | exe 的 SHA-256 校验值（与 Release 资产一同发布） |
 
-- 免安装，不用 .NET 运行时，单个 exe 约 850 KB；首次运行会在 exe 同目录释放用户指南 `ProperDim_README.txt`
+- 免安装，不用 .NET 运行时，单个 exe 约 900 KB；首次运行会在 exe 同目录释放当前语言的用户指南 `ProperDim_README.txt`
 - 需要 Windows 10 及以上（x64）
 - 卸载时复位亮度用 `ProperDim.exe --reset`
 
@@ -42,14 +41,13 @@
 | 控制面板 ✕ | 最小化到托盘（Options 里可改成直接退出） |
 | Ctrl + 滚轮 | 精确 1% 调亮度，否则按 5% 吸附 |
 | Tab / Shift+Tab | 键盘遍历控件 |
+| 选项 → 语言 | 点选「中文 / English」即时切换界面语言并保存 |
 
 ## 从源码构建
 
 ```bash
-cargo build --release --offline                     # 英文版 → target/release/ProperDim.exe
-cargo build --release --offline --features zh       # 中文版 → target/release/ProperDim.exe（改名为 ProperDim-zh-CN.exe）
-cargo test --offline                                # 33 项单元测试（英文）
-cargo test --offline --features zh                  # 33 项单元测试（中文）
+cargo build --release --offline     # 单个 exe（中英文运行时切换）→ target/release/ProperDim.exe
+cargo test --offline                # 35 项单元测试
 ```
 
 除了正常启动，还有这些命令行开关（精确匹配，不受 exe 所在路径影响）：
@@ -80,7 +78,7 @@ ProperDim.exe --help      # 弹窗显示用法
 
 | 位置 | 何时创建 | 删除后影响 |
 |---|---|---|
-| `<exe 目录>\settings.json` | 首次保存设置（亮度、日程、热键、窗口位置等） | 恢复默认配置；不影响屏幕当前状态 |
+| `<exe 目录>\settings.json` | 首次保存设置（亮度、日程、热键、界面语言 `Language`、窗口位置等） | 恢复默认配置并跟随系统语言；不影响屏幕当前状态 |
 | `<exe 目录>\settings.json.bak` | 每次保存前自动备份上一份完好配置 | 失去「主配置损坏自动回退」能力 |
 | `%LOCALAPPDATA%\ProperDim\settings.json` | 仅当 exe 目录不可写（含 MSIX 包内）时改存这里 | 同第一行 |
 | `<exe 目录>\ProperDim_README.txt` | 首次运行释放内嵌用户指南 | 下次启动会重新释放（仅当文件不存在时） |
@@ -99,7 +97,7 @@ ProperDim.exe --help      # 弹窗显示用法
 | `src/backend.rs` | `HardwareGammaService.cs` | gamma LUT、watchdog、Magnification、显示器枚举、热键解析 |
 | `src/app.rs` | `App.xaml.cs` / `MainWindow.xaml.cs` | 托盘、亮度映射与动画、计划调度、会话/电源、崩溃恢复 |
 | `src/ui/*` | 各 `Window` / `ControlPanel` / 对话框 | 窗口框架、四个 Tab、QuickDim、四个对话框 |
-| `src/i18n.rs` | 无（移植版新增） | 中英文两张静态文案表，`--features zh` 切换 |
+| `src/i18n.rs` | 无（移植版新增） | 中英文两张文案表，Options 页运行时切换并持久化到 `settings.json` |
 | `src/main.rs` | `App.OnStartup` | 单实例、命令行解析、DPI、消息循环 |
 
 三个踩过的坑，写在这里免得后来者再踩：

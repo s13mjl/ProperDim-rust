@@ -34,6 +34,8 @@ pub const ID_SWAP_CHECK: u32 = 73;
 pub const ID_CLEAR: u32 = 74;
 pub const ID_RESYNC: u32 = 75;
 pub const ID_INFO_LINK: u32 = 76;
+pub const ID_LANG_ZH: u32 = 77;
+pub const ID_LANG_EN: u32 = 78;
 
 pub const ID_MENU_SLIDER: u32 = 300;
 pub const ID_MENU_VALUE: u32 = 301;
@@ -325,6 +327,14 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
                 ctx.ui.widgets.push(mk(ctx, *id, 34, 60 + i as i32 * 21, w - 40, 20,
                     Kind::CheckBox((*label).into(), *checked)));
             }
+            // 语言切换：即时生效，选择写入 settings.json 的 Language 字段
+            let zh = crate::i18n::is_zh();
+            ctx.ui.widgets.push(mk(ctx, 103, 34, 146, 70, 20,
+                Kind::Label(l.lang_label.into(), 11, c::WHITE)));
+            ctx.ui.widgets.push(mk(ctx, ID_LANG_ZH, 104, 146, 58, 20,
+                Kind::Radio(l.lang_zh.into(), zh)));
+            ctx.ui.widgets.push(mk(ctx, ID_LANG_EN, 166, 146, 62, 20,
+                Kind::Radio(l.lang_en.into(), !zh)));
             let by = h - 32;
             let bw = 110;
             ctx.ui.widgets.push(mk(ctx, ID_CLEAR, (w - bw * 2 - 20) / 2, by, bw, 24,
@@ -404,6 +414,27 @@ pub fn on_control_panel(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                     i18n::L.resync_msg,
                     false, "", dialogs::WarningAction::Resync),
                 ID_INFO_LINK => dialogs::show_info(),
+                ID_LANG_ZH | ID_LANG_EN => {
+                    let zh = id == ID_LANG_ZH;
+                    if crate::i18n::is_zh() != zh {
+                        {
+                            let mut a = app::app();
+                            a.settings.language = if zh { "zh".into() } else { "en".into() };
+                            app::trigger_save();
+                        }
+                        crate::i18n::set_language(zh);
+                        app::language_changed(hwnd);
+                        let mut cr = RECT::default();
+                        unsafe { GetClientRect(hwnd, &mut cr); }
+                        ui::relayout_public(ctx, cr.width(), cr.height());
+                        unsafe { InvalidateRect(hwnd, std::ptr::null(), FALSE); }
+                    } else {
+                        // 点击当前已选语言：重建控件树让 Radio 勾选态保持一致
+                        let mut cr = RECT::default();
+                        unsafe { GetClientRect(hwnd, &mut cr); }
+                        ui::relayout_public(ctx, cr.width(), cr.height());
+                    }
+                }
                 ID_INC_TEXT | ID_DEC_TEXT => { /* 焦点由 Ui 维护；热键录入在 WM_KEYDOWN 中处理 */ }
                 i if (ID_QUICK_BASE..ID_QUICK_BASE + 6).contains(&i) => {
                     let vals = [0.20, 0.33, 0.50, 0.66, 0.75, 1.00];

@@ -11,11 +11,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 static ICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 /// 对应 C# csproj 的 `Content Include="ProperDim_README.txt" CopyToOutputDirectory=Always`。
-/// 英文版与中文版各自内嵌对应语言的用户指南。
-#[cfg(feature = "zh")]
-static README_TXT: &[u8] = include_bytes!("../ProperDim_README.txt");
-#[cfg(not(feature = "zh"))]
-static README_TXT: &[u8] = include_bytes!("../ProperDim_README.en.txt");
+/// 中英文用户指南都内嵌，随当前界面语言释放对应的一份。
+static README_ZH: &[u8] = include_bytes!("../ProperDim_README.txt");
+static README_EN: &[u8] = include_bytes!("../ProperDim_README.en.txt");
 
 pub const TIMER_SCHEDULE: usize = 1;
 pub const TIMER_SAVE: usize = 2;
@@ -823,9 +821,51 @@ pub fn readme_path() -> std::path::PathBuf {
     dir.join("ProperDim_README.txt")
 }
 /// 对应 csproj 的 `CopyToOutputDirectory=Always`：首次运行把内嵌帮助文件落到 exe 同目录。
+/// 若已有文件恰好是另一语言的内嵌指南（用户切换过语言），也一并换成当前语言；
+/// 用户自己改过内容则保持不动。
 pub fn ensure_readme() {
     let p = readme_path();
-    if !p.exists() { let _ = std::fs::write(&p, README_TXT); }
+    let (cur, other) = if crate::i18n::is_zh() { (README_ZH, README_EN) } else { (README_EN, README_ZH) };
+    let existing = std::fs::read(&p).ok();
+    let should_write = match existing.as_deref() {
+        None => true,
+        Some(b) => b != cur && b == other,
+    };
+    if should_write { let _ = std::fs::write(&p, cur); }
+}
+
+fn relayout_window(h: HWND) {
+    if h == NULL { return; }
+    let mut cr = RECT::default();
+    unsafe { GetClientRect(h, &mut cr); }
+    if let Some(ctx) = unsafe { (ui::get_ctx(h) as *mut ui::WindowCtx).as_mut() } {
+        ui::relayout_public(ctx, cr.width(), cr.height());
+    }
+    unsafe { InvalidateRect(h, std::ptr::null(), FALSE); }
+}
+
+/// 界面语言切换后调用：更新帮助文件、托盘提示、窗口标题，并让所有已创建的窗口按新文案重排。
+/// 调用方（Options 页）负责主面板自身的重排与重绘。
+pub fn language_changed(panel: HWND) {
+    ensure_readme();
+    unsafe {
+        if panel != NULL {
+            let t = wide(crate::i18n::L.panel_title);
+            SetWindowTextW(panel, t.as_ptr());
+        }
+    }
+    let a = app();
+    set_tooltip_brightness();
+    if a.hwnd_tray_menu != NULL {
+        unsafe {
+            let t = wide(crate::i18n::L.tray_menu_title);
+            SetWindowTextW(a.hwnd_tray_menu, t.as_ptr());
+        }
+        relayout_window(a.hwnd_tray_menu);
+    }
+    for h in [a.hwnd_schedule, a.hwnd_min, a.hwnd_info, a.hwnd_warning] {
+        if h != NULL { relayout_window(h); }
+    }
 }
 
 pub fn tray_modify_icon(hwnd: HWND, icon: HICON) {

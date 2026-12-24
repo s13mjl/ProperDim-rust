@@ -250,6 +250,8 @@ pub struct AppSettings {
     pub last_schedule_days: String,
     pub swap_tray_icon_clicks: bool,
     pub global_minimum: f64,
+    /// 界面语言："zh" / "en"；空字符串表示跟随 Windows 显示语言。
+    pub language: String,
 }
 impl Default for AppSettings {
     fn default() -> Self {
@@ -265,6 +267,7 @@ impl Default for AppSettings {
             last_opacity: 1.0, saved_schedules: Vec::new(), use_military_time: false,
             last_schedule_days: "Mo,Tu,We,Th,Fr,Sa,Su".into(),
             swap_tray_icon_clicks: false, global_minimum: 0.30,
+            language: String::new(),
         }
     }
 }
@@ -322,6 +325,7 @@ impl AppSettings {
             last_schedule_days: gs(j, "LastScheduleDays", &d.last_schedule_days),
             swap_tray_icon_clicks: gb(j, "SwapTrayIconClicks", d.swap_tray_icon_clicks),
             global_minimum: bf(j, "GlobalMinimum", 0.0, 1.0, d.global_minimum),
+            language: gs(j, "Language", ""),
         }
     }
     pub fn to_json(&self) -> String {
@@ -364,7 +368,8 @@ impl AppSettings {
         field(&mut o, "UseMilitaryTime", b(self.use_military_time), true);
         field(&mut o, "LastScheduleDays", s(&self.last_schedule_days), true);
         field(&mut o, "SwapTrayIconClicks", b(self.swap_tray_icon_clicks), true);
-        field(&mut o, "GlobalMinimum", numstr(self.global_minimum), false);
+        field(&mut o, "GlobalMinimum", numstr(self.global_minimum), true);
+        field(&mut o, "Language", s(&self.language), false);
         o.push('}');
         o
     }
@@ -617,6 +622,21 @@ fn write_atomic_cleans_tmp_on_failure() {
         let tmp = target.with_extension(format!("json.tmp{}", std::process::id()));
         assert!(!tmp.exists(), "失败后残留临时文件 {}", tmp.display());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn language_roundtrips_through_json() {
+        let mut s = AppSettings::default();
+        assert_eq!(s.language, "");
+        s.language = "zh".into();
+        let s2 = AppSettings::from_json(&parse_json(&s.to_json()).unwrap());
+        assert_eq!(s2.language, "zh");
+        s.language = "en".into();
+        let s3 = AppSettings::from_json(&parse_json(&s.to_json()).unwrap());
+        assert_eq!(s3.language, "en");
+        // 老版本 JSON 没有 Language 字段 → 空字符串（跟随系统）
+        let old = AppSettings::from_json(&parse_json(r#"{"LastOpacity":1.0}"#).unwrap());
+        assert_eq!(old.language, "");
     }
 
     #[test]

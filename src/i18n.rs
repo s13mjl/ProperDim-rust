@@ -1,8 +1,11 @@
 //! 界面文案的唯一定义处。
 //!
-//! 默认构建英文版（`ProperDim.exe`）；`cargo build --release --features zh`
-//! 得到简体中文版（`ProperDim-zh-CN.exe`）。代码里只写 `i18n::L.xxx`，
+//! 单个 exe 同时包含中英文两张文案表：在 Options（选项）页可随时切换，
+//! 选择结果写入 `settings.json` 的 `Language` 字段并在每次退出时保存；
+//! 未选择过时跟随 Windows 显示语言。代码里只写 `i18n::L.xxx`，
 //! 新增或修改一条文案只需改这一张表。
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Strings {
     pub zh: bool,
@@ -91,6 +94,11 @@ pub struct Strings {
     // ---- 确认框 ----
     pub warn_yes: &'static str,
     pub warn_no: &'static str,
+
+    // ---- 语言切换（Options 页） ----
+    pub lang_label: &'static str,
+    pub lang_zh: &'static str,
+    pub lang_en: &'static str,
 }
 
 #[allow(dead_code)]
@@ -172,6 +180,10 @@ pub const EN: Strings = Strings {
 
     warn_yes: "It is",
     warn_no: "It's not",
+
+    lang_label: "Language:",
+    lang_zh: "中文",
+    lang_en: "English",
 };
 
 #[allow(dead_code)]
@@ -253,12 +265,41 @@ pub const ZH: Strings = Strings {
 
     warn_yes: "确定",
     warn_no: "取消",
+
+    lang_label: "语言：",
+    lang_zh: "中文",
+    lang_en: "English",
 };
 
-#[cfg(feature = "zh")]
-pub static L: &Strings = &ZH;
-#[cfg(not(feature = "zh"))]
-pub static L: &Strings = &EN;
+static USE_ZH: AtomicBool = AtomicBool::new(false);
+
+/// 当前界面语言是否为简体中文。
+pub fn is_zh() -> bool { USE_ZH.load(Ordering::Relaxed) }
+
+/// 切换界面语言（立即对之后所有 `i18n::L` 访问生效）。
+pub fn set_language(zh: bool) { USE_ZH.store(zh, Ordering::Relaxed); }
+
+/// 解析 `settings.json` 的 `Language` 字段：`"zh"`/`"zh-CN"` → 中文，
+/// `"en"`/`"en-US"` → 英文，空或无法识别时跟随系统 UI 语言
+/// （`system_langid` 为主语言 ID，0x04 = 中文）。
+pub fn resolve_zh(setting: &str, system_langid: u16) -> bool {
+    let s = setting.trim().to_ascii_lowercase();
+    if s == "zh" || s.starts_with("zh-") || s.starts_with("zh_") { return true; }
+    if s == "en" || s.starts_with("en-") || s.starts_with("en_") { return false; }
+    (system_langid & 0x03FF) == 0x04
+}
+
+/// 运行时可切换的文案表代理：`i18n::L.xxx` 每次访问都按当前语言取表，
+/// 所以调用处（`let l = i18n::L;` / `l.xxx`）无需关心语言是编译期还是运行期决定的。
+#[derive(Clone, Copy)]
+pub struct LangProxy;
+impl std::ops::Deref for LangProxy {
+    type Target = Strings;
+    fn deref(&self) -> &'static Strings {
+        if is_zh() { &ZH } else { &EN }
+    }
+}
+pub static L: LangProxy = LangProxy;
 
 impl Strings {
     pub fn brightness_tip(&self, pct: i32) -> String { format!("{}{}%", self.brightness_prefix, pct) }
@@ -342,6 +383,21 @@ impl Strings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_resolution_prefers_setting_then_system() {
+        // 显式设置优先
+        assert!(resolve_zh("zh", 0x0409));
+        assert!(resolve_zh("zh-CN", 0x0409));
+        assert!(!resolve_zh("en", 0x0804));
+        assert!(!resolve_zh("en-US", 0x0804));
+        // 空 / 无法识别 → 跟随系统主语言（0x04 = 中文）
+        assert!(resolve_zh("", 0x0804)); // 简体中文
+        assert!(resolve_zh("", 0x0404)); // 繁体中文
+        assert!(!resolve_zh("", 0x0409)); // 英文
+        assert!(resolve_zh("auto", 0x0804));
+        assert!(!resolve_zh("auto", 0x0411)); // 日文
+    }
 
     #[test]
     fn both_languages_cover_schedule_formats() {
