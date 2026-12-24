@@ -185,6 +185,9 @@ fn begin_resize(ctx: &mut WindowCtx, hwnd: HWND, cursor_screen: POINT) {
     ctx.resize_start_size = (wr.width(), wr.height());
     ctx.resize_last_size = ctx.resize_start_size;
     ctx.resize_qpc = 0;
+    // 先移除圆角窗口区域：否则窗口变大时，超出旧尺寸的部分会被旧的窗口区域裁掉，
+    // 表现为新拉出来的区域透明/不显示。松手后再按最终尺寸重建圆角区域。
+    unsafe { SetWindowRgn(hwnd, NULL, TRUE); }
     unsafe { SetCapture(hwnd); }
 }
 
@@ -304,6 +307,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 let mut cr = RECT::default();
                 GetClientRect(hwnd, &mut cr);
                 theme::apply_round_region(hwnd, cr.width(), cr.height(), ctx.px(8));
+                InvalidateRect(hwnd, std::ptr::null(), FALSE);
+                UpdateWindow(hwnd);
                 app::trigger_save();
             }
             return 0;
@@ -382,6 +387,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 let mut cr = RECT::default();
                 GetClientRect(hwnd, &mut cr);
                 theme::apply_round_region(hwnd, cr.width(), cr.height(), ctx.px(8));
+                // 重新套上圆角区域后同步画一次最终帧（四个圆角恢复透明裁剪）
+                InvalidateRect(hwnd, std::ptr::null(), FALSE);
+                UpdateWindow(hwnd);
                 app::trigger_save();
                 ReleaseCapture();
                 return 0;
