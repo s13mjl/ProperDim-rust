@@ -43,6 +43,8 @@ pub struct WindowCtx {
     pub scale: f64,
     /// 控制面板当前 Tab（原 panels.rs 的 static mut CURRENT_TAB）。
     pub tab: u32,
+    /// 是否已向系统登记 TrackMouseEvent(TME_LEAVE)（用于清除移出窗口后的 hover 高亮）
+    pub tracking_mouse: bool,
 }
 
 impl WindowCtx {
@@ -53,6 +55,7 @@ impl WindowCtx {
             win_style: WS_POPUP, max_w: 0, max_h: 0, drag_tick: 0,
             scale: app::app().scale,
             tab: 0,
+            tracking_mouse: false,
         }
     }
     pub fn px(&self, v: i32) -> i32 { s_at(v, self.scale) }
@@ -137,6 +140,20 @@ pub fn get_ctx(hwnd: HWND) -> *mut WindowCtx {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx }
 }
 
+/// 根据控件类型决定悬停光标：可点击控件显示手型（IDC_HAND），拉伸角显示斜向双箭头。
+fn widget_cursor(kind: &Kind, tag: &str) -> *const u16 {
+    match kind {
+        Kind::Button(_) | Kind::RedButton(_) | Kind::CloseButton(_) | Kind::CheckBox(..)
+        | Kind::DayBox(..) | Kind::Radio(..) | Kind::Tab(..) | Kind::Link(..)
+        | Kind::TextBox(_) | Kind::Combo(_) | Kind::PreviewButton
+        | Kind::Slider { .. } => IDC_HAND,
+        // 日程列表行是 Label，但单击选中、双击/回车编辑，也算可点击区域
+        Kind::Label(..) if tag.starts_with("row") => IDC_HAND,
+        Kind::ResizeGrip => IDC_SIZENWSE,
+        _ => IDC_ARROW,
+    }
+}
+
 pub fn refresh(hwnd: HWND) {
     unsafe { InvalidateRect(hwnd, std::ptr::null(), FALSE); }
 }
@@ -169,6 +186,37 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
     let ctx = &mut *p;
     match msg {
         WM_ERASEBKGND => return 1,
+        WM_SETCURSOR => {
+            // 鼠标悬停在可点击控件上时显示手型，让控件看起来/感觉上能点；
+            // 窗口右下角拉伸区显示斜向双箭头。
+            let hit = loword(lparam as usize);
+            let cur = if hit == HTCLIENT as i32 {
+                let mut pt = POINT::default();
+                GetCursorPos(&mut pt);
+                ScreenToClient(hwnd, &mut pt);
+                match ctx.ui.hit(pt.x, pt.y) {
+                    Some(i) => {
+                        let w = &ctx.ui.widgets[i];
+                        widget_cursor(&w.kind, &w.tag)
+                    }
+                    None => IDC_ARROW,
+                }
+            } else if hit == HTBOTTOMRIGHT as i32 {
+                IDC_SIZENWSE
+            } else {
+                IDC_ARROW
+            };
+            SetCursor(LoadCursorW(NULL as HINSTANCE, cur));
+            return 1;
+        }
+        WM_MOUSELEAVE => {
+            // 鼠标移出窗口：清掉 hover 高亮，避免按钮一直保持高亮
+            ctx.tracking_mouse = false;
+            ctx.ui.hover = None;
+            for w in &mut ctx.ui.widgets { w.hover = false; }
+            InvalidateRect(hwnd, std::ptr::null(), FALSE);
+            return 0;
+        }
         WM_PAINT => {
             let mut cr = RECT::default();
             GetClientRect(hwnd, &mut cr);
@@ -253,6 +301,15 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_MOUSEMOVE => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
+            // 登记「鼠标离开窗口」通知，用于清除 hover 高亮
+            if !ctx.tracking_mouse {
+                let mut tme = TRACKMOUSEEVENT {
+                    cb_size: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dw_flags: TME_LEAVE, hwnd_track: hwnd, dw_hover_time: 0,
+                };
+                TrackMouseEvent(&mut tme);
+                ctx.tracking_mouse = true;
+            }
             // 拖动滑块时按 ~100Hz 合并输入：否则 1000Hz 鼠标每秒上千条 WM_MOUSEMOVE
             // 会把队列占满，低优先级的 WM_PAINT 拿不到执行机会 → 拖影/一顿一顿。
             if ctx.ui.capture.is_some() {
@@ -516,4 +573,31 @@ pub fn show(hwnd: HWND) { if hwnd != NULL { unsafe { ShowWindow(hwnd, SW_SHOW); 
 pub fn mk(ctx: &WindowCtx, id: u32, x: i32, y: i32, cw: i32, ch: i32, kind: Kind) -> Widget {
     let sc = ctx.scale;
     Widget::new(id, RECT::new(s_at(x, sc), s_at(y, sc), s_at(x + cw, sc), s_at(y + ch, sc)), kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clickable_widgets_use_hand_cursor() {
+        // 按钮 / 链接 / 复选框 / 单选 / Tab / 输入框 / 下拉框 / 滑块 / 预览按钮 → 手型
+        for kind in [
+            Kind::Button("OK".into()), Kind::RedButton("Clear".into()),
+            Kind::CloseButton("✕".into()), Kind::CheckBox("x".into(), false),
+            Kind::DayBox("一".into(), true), Kind::Radio("中文".into(), true),
+            Kind::Tab("控制".into(), true), Kind::Link("关于".into(), 0),
+            Kind::TextBox(String::new()), Kind::Combo(String::new()),
+            Kind::PreviewButton, Kind::Slider { min: 0.0, max: 1.0, value: 0.5, vertical: false },
+        ] {
+            assert_eq!(widget_cursor(&kind, ""), IDC_HAND, "kind={:?}", kind);
+        }
+        // 日程列表行标签（tag 以 row 开头）可点击；普通标签保持箭头
+        assert_eq!(widget_cursor(&Kind::Label("07:30".into(), 11, 0), "row3"), IDC_HAND);
+        assert_eq!(widget_cursor(&Kind::Label("亮度：".into(), 14, 0), ""), IDC_ARROW);
+        // 拉伸角 → 斜向双箭头；图标/分隔线保持箭头
+        assert_eq!(widget_cursor(&Kind::ResizeGrip, ""), IDC_SIZENWSE);
+        assert_eq!(widget_cursor(&Kind::IconBox, ""), IDC_ARROW);
+        assert_eq!(widget_cursor(&Kind::Separator, ""), IDC_ARROW);
+    }
 }

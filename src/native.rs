@@ -64,6 +64,11 @@ pub const WM_HSCROLL: UINT = 0x0114;
 #[allow(dead_code)]
 pub const WM_VSCROLL: UINT = 0x0115;
 pub const WM_MOUSEMOVE: UINT = 0x0200;
+/// 鼠标离开客户区（配合 TrackMouseEvent(TME_LEAVE) 使用）
+pub const WM_MOUSELEAVE: UINT = 0x02A3;
+/// 系统询问应显示的鼠标光标
+pub const WM_SETCURSOR: UINT = 0x0020;
+pub const TME_LEAVE: u32 = 0x00000002;
 pub const WM_LBUTTONDOWN: UINT = 0x0201;
 pub const WM_LBUTTONUP: UINT = 0x0202;
 pub const WM_LBUTTONDBLCLK: UINT = 0x0203;
@@ -402,6 +407,15 @@ impl Default for MAGCOLOREFFECT { fn default() -> Self { unsafe { std::mem::zero
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+pub struct TRACKMOUSEEVENT {
+    pub cb_size: u32,
+    pub dw_flags: u32,
+    pub hwnd_track: HWND,
+    pub dw_hover_time: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct MINMAXINFO {
     pub ptReserved: POINT,
     pub ptMaxSize: POINT,
@@ -444,6 +458,8 @@ extern "system" {
     pub fn KillTimer(hWnd: HWND, nIDEvent: usize) -> BOOL;
     pub fn SetCapture(hWnd: HWND) -> HWND;
     pub fn ReleaseCapture() -> BOOL;
+    pub fn SetCursor(hCursor: isize) -> isize;
+    pub fn TrackMouseEvent(lpEventTrack: *mut TRACKMOUSEEVENT) -> BOOL;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
     pub fn GetAsyncKeyState(vKey: i32) -> i16;
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;

@@ -23,6 +23,10 @@ pub mod c {
     pub const RED_HOVER: COLORREF = rgb(0xB0, 0x3F, 0x3F);
     pub const PREVIEW_BLUE: COLORREF = rgb(0x57, 0x77, 0xA3);
     pub const HOVER: COLORREF = rgb(0x50, 0x50, 0x55);
+    /// 悬停时的边框高亮色（按钮 / 复选框 / 输入框 / 滑块等统一用这一套「触感」）
+    pub const HOVER_BORDER: COLORREF = rgb(0x7A, 0xA7, 0xD1);
+    /// 悬停时未选中控件（单选、Tab）的底色
+    pub const HOVER_BG: COLORREF = rgb(0x3B, 0x3B, 0x42);
     /// 对应 XAML 滑块 Thumb：`Ellipse Fill="#B8B8B8" Stroke="#7E7E7E" StrokeThickness="2"`。
     pub const THUMB: COLORREF = rgb(0xB8, 0xB8, 0xB8);
     pub const THUMB_STROKE: COLORREF = rgb(0x7E, 0x7E, 0x7E);
@@ -494,13 +498,16 @@ fn slider_value(r: RECT, x: i32, y: i32, min: f64, max: f64, vertical: bool) -> 
 fn draw_widget(p: &mut Painter, w: &Widget) {
     let r = w.rect;
     let dim = !w.enabled;
+    let hot = w.hover && !dim;
     let fg = if dim { c::DIM } else { c::WHITE };
     match &w.kind {
         Kind::Label(s, size, color) => {
             let multi = w.tag == "wrap" || w.tag == "wrap_center";
             let mut flags: u32 = if w.tag == "center" || w.tag == "wrap_center" { DT_CENTER } else { DT_LEFT };
             if multi { flags |= DT_WORDBREAK; } else { flags |= DT_VCENTER | DT_SINGLELINE; }
-            p.text(s, r, if dim { c::DIM } else { *color }, *size, flags);
+            // 日程列表行（可点击选中/双击编辑）悬停时文字提亮
+            let col = if dim { c::DIM } else if hot && w.tag.starts_with("row") { c::WHITE } else { *color };
+            p.text(s, r, col, *size, flags);
         }
         Kind::BoldLabel(s, size, color) => {
             let flags = if w.tag == "center" { DT_CENTER } else { DT_LEFT };
@@ -527,14 +534,17 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
                 }
             } else { base };
             let radius = if matches!(w.kind, Kind::CloseButton(_)) { 0 } else { 2 };
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), radius, fill, Some(c::BORDER));
+            let border = if w.pressed || hot { c::HOVER_BORDER } else { c::BORDER };
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), radius, fill, Some(border));
             let tr = r.deflate(0);
             p.text(s, tr, fg, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::CheckBox(s, checked) | Kind::DayBox(s, checked) => {
             let box_sz = p.px(16);
             let br = RECT::new(r.left, r.top + (r.height() - box_sz) / 2, r.left + box_sz, r.top + (r.height() + box_sz) / 2);
-            p.round(RECT::new(br.left, br.top, br.right - 1, br.bottom - 1), 2, c::PANEL, Some(c::BORDER));
+            let box_fill = if hot { c::HOVER } else { c::PANEL };
+            let box_border = if hot { c::HOVER_BORDER } else { c::BORDER };
+            p.round(RECT::new(br.left, br.top, br.right - 1, br.bottom - 1), 2, box_fill, Some(box_border));
             if *checked {
                 let cx = (br.left + br.right) / 2;
                 let cy = (br.top + br.bottom) / 2;
@@ -542,49 +552,53 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
                 p.line(cx - p.px(1), cy + p.px(3), cx + p.px(4), cy - p.px(3), c::WHITE, p.px(2));
             }
             let tr = RECT::new(br.right + p.px(5), r.top, r.right, r.bottom);
-            p.text(s, tr, if dim { c::DIM } else { c::LIGHT }, 11, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let text_col = if dim { c::DIM } else if hot { c::WHITE } else { c::LIGHT };
+            p.text(s, tr, text_col, 11, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::Radio(s, checked) => {
-            let fill = if *checked { c::PANEL } else { c::TITLE_BG };
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, fill, Some(c::BORDER));
-            let col = if *checked { c::WHITE } else { c::DIM };
+            let fill = if *checked { c::PANEL } else if hot { c::HOVER_BG } else { c::TITLE_BG };
+            let border = if hot { c::HOVER_BORDER } else { c::BORDER };
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, fill, Some(border));
+            let col = if *checked { c::WHITE } else if hot { c::LIGHT } else { c::DIM };
             p.text(s, r, col, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::Slider { min, max, value, vertical } => {
             let t = if (*max - *min).abs() < 1e-9 { 0.0 } else { (value - min) / (max - min) };
+            let track_fill = if hot { c::HOVER } else { c::TRACK };
+            let thumb_fill = if dim { c::DIM } else if hot { c::WHITE } else { c::THUMB };
+            let thumb_stroke = if hot { c::HOVER_BORDER } else { c::THUMB_STROKE };
             if *vertical {
                 let cx = (r.left + r.right) / 2;
                 let tw = p.px(5);
                 let track = RECT::new(cx - tw / 2, r.top + p.px(6), cx + tw / 2, r.bottom - p.px(6));
-                p.round(track, 2, c::TRACK, None);
+                p.round(track, 2, track_fill, None);
                 let cy = track.bottom - (t.clamp(0.0, 1.0) * track.height() as f64).round() as i32;
                 let d = p.px(18);
-                let fill = if dim { c::DIM } else { c::THUMB };
-                if !gp::fill_circle(p.dc, cx, cy, d, fill, Some((c::THUMB_STROKE, p.px(2)))) {
-                    p.round(RECT::new(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), d / 2, fill, Some(c::THUMB_STROKE));
+                if !gp::fill_circle(p.dc, cx, cy, d, thumb_fill, Some((thumb_stroke, p.px(2)))) {
+                    p.round(RECT::new(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), d / 2, thumb_fill, Some(thumb_stroke));
                 }
             } else {
                 let cy = (r.top + r.bottom) / 2;
                 let th = p.px(6);
                 let track = RECT::new(r.left + p.px(5), cy - th / 2, r.right - p.px(5), cy + th / 2);
-                p.round(track, 3, c::TRACK, None);
+                p.round(track, 3, track_fill, None);
                 let cx = track.left + (t.clamp(0.0, 1.0) * track.width() as f64).round() as i32;
                 let d = p.px(18);
-                let fill = if dim { c::DIM } else { c::THUMB };
                 // 上游是 Ellipse（矢量圆），GDI 的 RoundRect 会有锯齿 → 用 GDI+ 抗锯齿绘制
-                if !gp::fill_circle(p.dc, cx, cy, d, fill, Some((c::THUMB_STROKE, p.px(2)))) {
-                    p.round(RECT::new(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), d / 2, fill, Some(c::THUMB_STROKE));
+                if !gp::fill_circle(p.dc, cx, cy, d, thumb_fill, Some((thumb_stroke, p.px(2)))) {
+                    p.round(RECT::new(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), d / 2, thumb_fill, Some(thumb_stroke));
                 }
             }
         }
         Kind::Tab(s, active) => {
-            let fill = if *active { c::PANEL } else { c::BG };
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom + 2), 3, fill, Some(c::BORDER));
+            let fill = if *active { c::PANEL } else if hot { c::HOVER_BG } else { c::BG };
+            let border = if hot { c::HOVER_BORDER } else { c::BORDER };
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom + 2), 3, fill, Some(border));
             if *active { p.fill(RECT::new(r.left + 1, r.bottom - 2, r.right - 1, r.bottom + 2), c::PANEL); }
-            p.text(s, r, if *active { c::WHITE } else { c::MUTED }, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            p.text(s, r, if *active || hot { c::WHITE } else { c::MUTED }, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::Link(s, color) => {
-            let col = if w.hover { c::LINK_HOVER } else { *color };
+            let col = if hot { c::LINK_HOVER } else { *color };
             let right = w.tag.contains("right");
             // 上游这些链接都在 HorizontalAlignment=Center 的 TextBlock 里：
             // 文字必须居中，不能按控件左边界左对齐（否则整体偏左）
@@ -598,21 +612,25 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
             }
         }
         Kind::TextBox(s) | Kind::Combo(s) => {
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, c::PANEL, Some(c::BORDER));
+            let border = if hot { c::HOVER_BORDER } else { c::BORDER };
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, c::PANEL, Some(border));
             let tr = r.deflate(p.px(4));
             p.text(s, tr, fg, 11, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             if matches!(w.kind, Kind::Combo(_)) {
                 let cx = r.right - p.px(12);
                 let cy = (r.top + r.bottom) / 2;
-                p.line(cx - p.px(3), cy - p.px(1), cx, cy + p.px(2), c::LIGHT, 1);
-                p.line(cx, cy + p.px(2), cx + p.px(3), cy - p.px(1), c::LIGHT, 1);
+                let arrow = if hot { c::WHITE } else { c::LIGHT };
+                p.line(cx - p.px(3), cy - p.px(1), cx, cy + p.px(2), arrow, 1);
+                p.line(cx, cy + p.px(2), cx + p.px(3), cy - p.px(1), arrow, 1);
             }
         }
         Kind::IconBox => {
             // 图标由窗口层用 DrawIconEx 绘制，这里只保留占位框
         }
         Kind::PreviewButton => {
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, c::PANEL, Some(c::BORDER));
+            let fill = if hot { c::HOVER } else { c::PANEL };
+            let border = if hot { c::HOVER_BORDER } else { c::BORDER };
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, fill, Some(border));
             let cx = (r.left + r.right) / 2;
             let cy = (r.top + r.bottom) / 2;
             let d = p.px(10);
@@ -621,9 +639,10 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
         }
         Kind::Separator => { p.line(r.left, (r.top + r.bottom) / 2, r.right, (r.top + r.bottom) / 2, c::BORDER, 1); }
         Kind::ResizeGrip => {
+            let col = if hot { c::LIGHT } else { c::DIM };
             for i in 0..3 {
                 let o = p.px(3 + i * 3);
-                p.line(r.right - o, r.bottom - p.px(2), r.right - p.px(2), r.bottom - o, c::DIM, 1);
+                p.line(r.right - o, r.bottom - p.px(2), r.right - p.px(2), r.bottom - o, col, 1);
             }
         }
     }
