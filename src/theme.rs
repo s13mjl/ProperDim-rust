@@ -609,8 +609,8 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
         Kind::Tab(s, active) => {
             let fill = if *active { c::PANEL } else if hot { c::HOVER_BG } else { c::BG };
             let border = if hot { c::HOVER_BORDER } else { c::BORDER };
+            // 不再用填充条盖住选中标签的底边：保持四边圆角边框完整（悬停时蓝色边框底部不再被截断）
             p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom + 2), 3, fill, Some(border));
-            if *active { p.fill(RECT::new(r.left + 1, r.bottom - 2, r.right - 1, r.bottom + 2), c::PANEL); }
             p.text(s, r, if *active || hot { c::WHITE } else { c::MUTED }, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::Link(s, color) => {
