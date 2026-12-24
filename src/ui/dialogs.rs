@@ -30,6 +30,18 @@ const ID_INFO_COOL: u32 = 70;
 const ID_INFO_HELP: u32 = 71;
 const ID_WARN_YES: u32 = 80;
 const ID_WARN_NO: u32 = 81;
+// 自定义下拉列表（小时/分钟选择）：固定 8 行可滚动，替代过长的原生弹出菜单
+const ID_COMBO_PANEL: u32 = 390;
+const ID_COMBO_SCROLL: u32 = 391;
+const ID_COMBO_ITEM_BASE: u32 = 400;
+const COMBO_VISIBLE_ROWS: usize = 8;
+const COMBO_ROW_H: i32 = 20;
+
+/// 该控件 id 是否属于小时/分钟下拉列表（点击列表外要关闭下拉，不能触发底层控件）
+pub fn combo_widget_id(id: u32) -> bool {
+    id == ID_COMBO_PANEL || id == ID_COMBO_SCROLL
+        || (ID_COMBO_ITEM_BASE..ID_COMBO_ITEM_BASE + COMBO_VISIBLE_ROWS as u32).contains(&id)
+}
 
 const SCH_W: i32 = 320;
 const SCH_H: i32 = 288;
@@ -50,6 +62,8 @@ pub struct DialogScratch {
     /// 对应 `DialogDimmerSlider.Minimum = ConfigManager.Settings.GlobalMinimum`。
     pub sch_min: f64,
     pub sch_days: [bool; 7],
+    /// 小时/分钟下拉列表状态：(0=小时, 1=分钟, 第一行对应的选项下标)
+    pub combo_open: Option<(u8, usize)>,
     pub min_value: f64,
     pub warn_title: String,
     pub warn_message: String,
@@ -60,7 +74,7 @@ impl Default for DialogScratch {
     fn default() -> Self {
         DialogScratch {
             sch_time: (12, 0), sch_pm: false, sch_24h: false, sch_brightness: 1.0,
-            sch_min: 0.30, sch_days: [true; 7], min_value: 0.30,
+            sch_min: 0.30, sch_days: [true; 7], combo_open: None, min_value: 0.30,
             warn_title: String::new(), warn_message: String::new(),
             warn_ok_only: false, warn_custom: String::new(),
         }
@@ -149,6 +163,7 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
 pub fn show_schedule(edit: Option<usize>) {
     let mut a = app::app();
     a.edit_schedule_index = edit;
+    a.scratch.combo_open = None;
     let st = a.settings.clone();
     let min_g = st.global_minimum.clamp(0.01, 1.0);
     {
@@ -200,8 +215,8 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, h: i32) {
     ctx.title = l.schedule_title.to_string();
     let a = app::app();
     let (hour, minute) = a.scratch.sch_time;
-    let (pm, is24, brightness, days, sch_min) = (a.scratch.sch_pm, a.scratch.sch_24h,
-        a.scratch.sch_brightness, a.scratch.sch_days, a.scratch.sch_min);
+    let (pm, is24, brightness, days, sch_min, combo_open) = (a.scratch.sch_pm, a.scratch.sch_24h,
+        a.scratch.sch_brightness, a.scratch.sch_days, a.scratch.sch_min, a.scratch.combo_open);
     let editing = a.edit_schedule_index.is_some();
     ctx.ui.clear();
     ctx.ui.widgets.push(mk(ctx, ID_CLOSE, w - 32, 0, 32, 32, Kind::CloseButton("✕".into())));
@@ -255,22 +270,37 @@ pub fn layout_schedule(ctx: &mut WindowCtx, w: i32, h: i32) {
     btn.enabled = !conflict;
     ctx.ui.widgets.push(btn);
     ctx.ui.widgets.push(mk(ctx, 999, w - 14, h - 14, 12, 12, Kind::ResizeGrip));
-}
 
-fn pick_number(hwnd: HWND, values: &[u32], current: u32) -> u32 {
-    unsafe {
-        let mut pt = POINT::default();
-        GetCursorPos(&mut pt);
-        let m = CreatePopupMenu();
-        if m == NULL { return current; }
-        for (i, v) in values.iter().enumerate() {
-            let t = wide(&format!("{:02}", v));
-            AppendMenuW(m, MF_STRING, i + 1, t.as_ptr());
+    // 小时/分钟下拉列表：固定最多 8 行，可滚轮/拖动滚动条查看更多选项
+    if let Some((which, scroll)) = combo_open {
+        let values: Vec<u32> = if which == 0 {
+            if is24 { (0..24).collect() } else { (1..=12).collect() }
+        } else {
+            (0..60).collect()
+        };
+        let visible = values.len().min(COMBO_VISIBLE_ROWS);
+        let max_scroll = values.len().saturating_sub(visible);
+        let scroll = scroll.min(max_scroll);
+        let x0 = if which == 0 { 62 } else { 139 };
+        let pw = 65;
+        let py = 82;
+        let ph = visible as i32 * COMBO_ROW_H + 4;
+        ctx.ui.widgets.push(mk(ctx, ID_COMBO_PANEL, x0, py, pw, ph, Kind::DropdownPanel));
+        let cur_val = if which == 0 {
+            if is24 { hour } else { let x = hour % 12; if x == 0 { 12 } else { x } }
+        } else { minute };
+        for row in 0..visible {
+            let idx = scroll + row;
+            let v = values[idx];
+            ctx.ui.widgets.push(mk(ctx, ID_COMBO_ITEM_BASE + row as u32,
+                x0 + 2, py + 2 + row as i32 * COMBO_ROW_H, pw - 18, 19,
+                Kind::ComboItem(format!("{:02}", v), v == cur_val)));
         }
-        let cmd = TrackPopupMenuEx(m, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
-            pt.x, pt.y, hwnd, std::ptr::null());
-        DestroyMenu(m);
-        if cmd == 0 || cmd as usize > values.len() { current } else { values[cmd as usize - 1] }
+        if max_scroll > 0 {
+            ctx.ui.widgets.push(mk(ctx, ID_COMBO_SCROLL, x0 + pw - 10, py + 4, 8,
+                visible as i32 * COMBO_ROW_H - 4,
+                Kind::Slider { min: 0.0, max: max_scroll as f64, value: scroll as f64, vertical: true }));
+        }
     }
 }
 
@@ -285,27 +315,24 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                     app::trigger_save();
                 }
                 ID_SCH_HOUR => {
-                    let a = app::app();
-                    let (h, m) = a.scratch.sch_time;
-                    let (is24, pm) = (a.scratch.sch_24h, a.scratch.sch_pm);
-                    let values: Vec<u32> = if is24 { (0..24).collect() } else { (1..=12).collect() };
-                    let cur = if is24 { h } else { let x = h % 12; if x == 0 { 12 } else { x } };
-                    let picked = pick_number(hwnd, &values, cur);
-                    let new_h = if is24 { picked } else {
-                        let mut hh = picked % 12;
-                        if pm { hh += 12; }
-                        if hh == 12 && !pm { hh = 0; }
-                        hh
+                    let (h, is24) = {
+                        let a = app::app();
+                        (a.scratch.sch_time.0, a.scratch.sch_24h)
                     };
-                    app::app().scratch.sch_time = (new_h, m);
+                    let cur = if is24 { h } else { let x = h % 12; if x == 0 { 12 } else { x } } as usize;
+                    let len = if is24 { 24 } else { 12 };
+                    let visible = len.min(COMBO_VISIBLE_ROWS);
+                    let max_scroll = len.saturating_sub(visible);
+                    let scroll = cur.saturating_sub(visible / 2).min(max_scroll);
+                    app::app().scratch.combo_open = Some((0, scroll));
                     relayout_hwnd(ctx, hwnd);
                 }
                 ID_SCH_MINUTE => {
-                    let a = app::app();
-                    let (h, cur) = a.scratch.sch_time;
-                    let values: Vec<u32> = (0..60).collect();
-                    let m = pick_number(hwnd, &values, cur);
-                    app::app().scratch.sch_time = (h, m);
+                    let cur = app::app().scratch.sch_time.1 as usize;
+                    let visible = 60usize.min(COMBO_VISIBLE_ROWS);
+                    let max_scroll = 60usize.saturating_sub(visible);
+                    let scroll = cur.saturating_sub(visible / 2).min(max_scroll);
+                    app::app().scratch.combo_open = Some((1, scroll));
                     relayout_hwnd(ctx, hwnd);
                 }
                 ID_SCH_AM | ID_SCH_PM => {
@@ -313,6 +340,35 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                     relayout_hwnd(ctx, hwnd);
                 }
                 ID_SCH_ADD => add_schedule(ctx, hwnd),
+                i if (ID_COMBO_ITEM_BASE..ID_COMBO_ITEM_BASE + COMBO_VISIBLE_ROWS as u32).contains(&i) => {
+                    if let Some((which, scroll)) = app::app().scratch.combo_open {
+                        let row = (i - ID_COMBO_ITEM_BASE) as usize;
+                        let (is24, pm) = (app::app().scratch.sch_24h, app::app().scratch.sch_pm);
+                        let len = if which == 0 {
+                            if is24 { 24 } else { 12 }
+                        } else { 60 };
+                        let idx = scroll + row;
+                        if idx < len {
+                            let mut a = app::app();
+                            if which == 0 {
+                                let picked = if is24 { idx as u32 } else { (idx + 1) as u32 };
+                                let new_h = if is24 { picked } else {
+                                    let mut hh = picked % 12;
+                                    if pm { hh += 12; }
+                                    if hh == 12 && !pm { hh = 0; }
+                                    hh
+                                };
+                                let m = a.scratch.sch_time.1;
+                                a.scratch.sch_time = (new_h, m);
+                            } else {
+                                let h = a.scratch.sch_time.0;
+                                a.scratch.sch_time = (h, idx as u32);
+                            }
+                        }
+                        app::app().scratch.combo_open = None;
+                        relayout_hwnd(ctx, hwnd);
+                    }
+                }
                 i if (ID_SCH_DAY_BASE..ID_SCH_DAY_BASE + 7).contains(&i) => {
                     let k = (i - ID_SCH_DAY_BASE) as usize;
                     let mut a = app::app();
@@ -350,6 +406,23 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                     if ctx.ui.slider_click { app::start_preview(v); } else { app::preview_value(v); }
                 }
                 unsafe { InvalidateRect(hwnd, std::ptr::null(), FALSE); }
+            } else if id == ID_COMBO_SCROLL {
+                if let Some((which, _)) = app::app().scratch.combo_open {
+                    app::app().scratch.combo_open = Some((which, v.round() as usize));
+                    relayout_hwnd(ctx, hwnd);
+                }
+            }
+        }
+        Event::Wheel(_, delta) => {
+            // 滚轮滚动小时/分钟下拉列表
+            if let Some((which, scroll)) = app::app().scratch.combo_open {
+                let (is24,) = (app::app().scratch.sch_24h,);
+                let len: usize = if which == 0 { if is24 { 24 } else { 12 } } else { 60 };
+                let max_scroll = len.saturating_sub(len.min(COMBO_VISIBLE_ROWS));
+                let step = if delta > 0 { -1isize } else { 1isize };
+                let ns = (scroll as isize + step).clamp(0, max_scroll as isize) as usize;
+                app::app().scratch.combo_open = Some((which, ns));
+                relayout_hwnd(ctx, hwnd);
             }
         }
         _ => {}

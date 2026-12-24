@@ -254,6 +254,10 @@ pub enum Kind {
     PreviewButton,
     Separator,
     ResizeGrip,
+    /// 自定义下拉列表面板（小时/分钟选择）
+    DropdownPanel,
+    /// 下拉列表的一行（文本, 是否为当前选中项）
+    ComboItem(String, bool),
 }
 
 #[derive(Clone, Debug)]
@@ -500,7 +504,7 @@ impl Ui {
 /// 对应 WPF 中可接受键盘焦点的元素（Label / 装饰元素不可聚焦）。
 fn focusable(k: &Kind) -> bool {
     !matches!(k, Kind::Label(..) | Kind::BoldLabel(..) | Kind::IconBox
-        | Kind::Separator | Kind::ResizeGrip)
+        | Kind::Separator | Kind::ResizeGrip | Kind::DropdownPanel | Kind::ComboItem(..))
 }
 
 fn slider_value(r: RECT, x: i32, y: i32, min: f64, max: f64, vertical: bool) -> f64 {
@@ -678,6 +682,15 @@ fn draw_widget(p: &mut Painter, w: &Widget, focused: bool, hotkey_recording: boo
             let d = p.px(10);
             p.round(RECT::new(cx - d, cy - d / 2, cx + d, cy + d / 2), 5, c::PREVIEW_BLUE, None);
             p.round(RECT::new(cx - 2, cy - 2, cx + 2, cy + 2), 2, c::TITLE_BG, None);
+        }
+        Kind::DropdownPanel => {
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 3, c::PANEL, Some(c::BORDER));
+        }
+        Kind::ComboItem(s, selected) => {
+            let fill = if hot { c::HOVER } else if *selected { c::HOVER_BG } else { c::PANEL };
+            p.fill(r, fill);
+            let col = if *selected || hot { c::WHITE } else { c::LIGHT };
+            p.text(s, r, col, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         Kind::Separator => { p.line(r.left, (r.top + r.bottom) / 2, r.right, (r.top + r.bottom) / 2, c::BORDER, 1); }
         Kind::ResizeGrip => {

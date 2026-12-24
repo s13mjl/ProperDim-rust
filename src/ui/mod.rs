@@ -224,7 +224,7 @@ fn widget_cursor(kind: &Kind, tag: &str) -> *const u16 {
         Kind::Button(_) | Kind::RedButton(_) | Kind::CloseButton(_) | Kind::CheckBox(..)
         | Kind::DayBox(..) | Kind::Radio(..) | Kind::Tab(..) | Kind::Link(..)
         | Kind::TextBox(_) | Kind::Combo(_) | Kind::PreviewButton
-        | Kind::Slider { .. } => IDC_HAND,
+        | Kind::Slider { .. } | Kind::ComboItem(..) => IDC_HAND,
         // 日程列表行是 Label，但单击选中、双击/回车编辑，也算可点击区域
         Kind::Label(..) if tag.starts_with("row") => IDC_HAND,
         Kind::ResizeGrip => IDC_SIZENWSE,
@@ -360,6 +360,19 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         WM_LBUTTONDOWN => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
             let mut cr = RECT::default(); GetClientRect(hwnd, &mut cr);
+            // 下拉列表打开时：点击列表外仅关闭下拉（不触发底层控件/拖动），点击列表内走正常控件流程
+            if ctx.kind == WindowKind::ScheduleDialog
+                && app::app().scratch.combo_open.is_some() {
+                let inside = ctx.ui.hit(x, y)
+                    .map(|i| dialogs::combo_widget_id(ctx.ui.widgets[i].id))
+                    .unwrap_or(false);
+                if !inside {
+                    app::app().scratch.combo_open = None;
+                    relayout(ctx, cr.width(), cr.height());
+                    InvalidateRect(hwnd, std::ptr::null(), FALSE);
+                    return 0;
+                }
+            }
             if ctx.show_title && y < ctx.px(30) && x < cr.width() - ctx.px(70) {
                 ReleaseCapture();
                 SendMessageW(hwnd, 0x00A1 /* WM_NCLBUTTONDOWN */, HTCAPTION as WPARAM, 0);
@@ -498,6 +511,17 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                     }
                     return 0;
                 }
+            }
+            // 下拉列表打开时 Esc 先关闭下拉，不关闭整个日程对话框
+            if ctx.kind == WindowKind::ScheduleDialog
+                && app::app().scratch.combo_open.is_some()
+                && msg == WM_KEYDOWN && vk == VK_ESCAPE {
+                app::app().scratch.combo_open = None;
+                let mut cr = RECT::default();
+                GetClientRect(hwnd, &mut cr);
+                relayout(ctx, cr.width(), cr.height());
+                InvalidateRect(hwnd, std::ptr::null(), FALSE);
+                return 0;
             }
             if msg == WM_KEYDOWN && vk == VK_ESCAPE {
                 match ctx.kind {
