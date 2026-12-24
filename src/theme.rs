@@ -572,28 +572,46 @@ fn draw_widget(p: &mut Painter, w: &Widget, focused: bool, hotkey_recording: boo
             p.text_bold(s, r, if dim { c::DIM } else { *color }, *size,
                 flags | DT_VCENTER | DT_SINGLELINE);
         }
-        Kind::Button(s) | Kind::RedButton(s) | Kind::CloseButton(s) => {
+        Kind::CloseButton(s) => {
+            // 标题栏最小化/关闭按钮：无边框扁平样式，悬停/按下显示圆角底色（关闭为红色），
+            // 图标用抗锯齿短线条绘制，替代原来带边框的小方框 + 文字字符
+            let is_min = s == "−";
+            if hot || w.pressed {
+                let bg = if is_min {
+                    if w.pressed { rgb(0x2A, 0x2A, 0x2E) } else { rgb(0x3F, 0x3F, 0x46) }
+                } else if w.pressed { rgb(0x9E, 0x22, 0x18) } else { rgb(0xC4, 0x2B, 0x1C) };
+                let br = RECT::new(r.left + 2, r.top + 3, r.right - 2, r.bottom - 3);
+                p.round(br, 4, bg, None);
+            }
+            let col = if dim { c::DIM } else if hot || w.pressed { c::WHITE } else { c::LIGHT };
+            let icon_sz = p.px(16);
+            let cx = (r.left + r.right) / 2;
+            let cy = (r.top + r.bottom) / 2;
+            let area = RECT::new(cx - icon_sz / 2, cy - icon_sz / 2,
+                cx - icon_sz / 2 + icon_sz, cy - icon_sz / 2 + icon_sz);
+            let which = if is_min { 0 } else { 1 };
+            if !gp::draw_caption_icon(p.dc, which, area, col) {
+                p.text(s, r, col, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        }
+        Kind::Button(s) | Kind::RedButton(s) => {
             let base = match w.kind {
                 Kind::RedButton(_) => c::RED,
-                Kind::CloseButton(_) => c::TITLE_BG,
                 _ => c::PANEL,
             };
             let fill = if w.pressed {
                 match w.kind {
                     Kind::RedButton(_) => rgb(0x7A, 0x28, 0x28),
-                    Kind::CloseButton(_) => c::RED_HOVER,
                     _ => rgb(0x2A, 0x2A, 0x2E),
                 }
             } else if w.hover {
                 match w.kind {
                     Kind::RedButton(_) => c::RED_HOVER,
-                    Kind::CloseButton(_) => c::RED,
                     _ => c::HOVER,
                 }
             } else { base };
-            let radius = if matches!(w.kind, Kind::CloseButton(_)) { 0 } else { 2 };
             let border = if w.pressed || hot { c::HOVER_BORDER } else { c::BORDER };
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), radius, fill, Some(border));
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, fill, Some(border));
             let tr = r.deflate(0);
             p.text(s, tr, fg, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
@@ -998,6 +1016,7 @@ pub mod gp {
     thread_local! {
         static SPRITES: RefCell<HashMap<SpriteKey, [Sprite; 4]>> = RefCell::new(HashMap::new());
         static CHECK_SPRITES: RefCell<HashMap<(i32, u32), Sprite>> = RefCell::new(HashMap::new());
+        static CAPTION_SPRITES: RefCell<HashMap<(u8, i32, u32), Sprite>> = RefCell::new(HashMap::new());
     }
 
     /// 用 4×4 超采样生成某个圆角矩形的 4 个角贴图（TL/TR/BL/BR，预乘 alpha）。
@@ -1138,6 +1157,89 @@ pub mod gp {
             }
             Some(Sprite { dc, _bmp: bmp })
         }
+    }
+
+    /// 生成标题栏最小化(0)/关闭(1)图标贴图（抗锯齿短线，8×8 超采样，预乘 alpha）。
+    fn build_caption_sprite(which: u8, s: i32, color: COLORREF) -> Option<Sprite> {
+        if s <= 0 { return None; }
+        let cr = (color & 0xFF) as f32;
+        let cg = ((color >> 8) & 0xFF) as f32;
+        let cb = ((color >> 16) & 0xFF) as f32;
+        let sf = s as f32;
+        let half_w = (0.05 * sf).max(0.6);
+        let segs: [(f32, f32, f32, f32); 2] = if which == 0 {
+            // 最小化：水平短线
+            [(0.27 * sf, 0.5 * sf, 0.73 * sf, 0.5 * sf), (0.0, 0.0, 0.0, 0.0)]
+        } else {
+            // 关闭：两条对角斜线
+            [(0.30 * sf, 0.30 * sf, 0.70 * sf, 0.70 * sf),
+             (0.70 * sf, 0.30 * sf, 0.30 * sf, 0.70 * sf)]
+        };
+        const N: i32 = 8;
+        let inv = 1.0f32 / (N * N) as f32;
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = s;
+        bmi.bmiHeader.biHeight = -s;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = 0;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        unsafe {
+            let dc = CreateCompatibleDC(NULL);
+            if dc == 0 { return None; }
+            let bmp = CreateDIBSection(dc, &bmi, 0, &mut bits, 0, 0);
+            if bmp == 0 || bits.is_null() { DeleteDC(dc); return None; }
+            SelectObject(dc, bmp as HGDIOBJ);
+            let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, (s * s * 4) as usize);
+            let nsegs = if which == 0 { 1 } else { 2 };
+            for py in 0..s {
+                for px in 0..s {
+                    let mut cnt = 0u32;
+                    for sy in 0..N {
+                        for sx in 0..N {
+                            let x = px as f32 + (sx as f32 + 0.5) / N as f32;
+                            let y = py as f32 + (sy as f32 + 0.5) / N as f32;
+                            let mut dmin = f32::MAX;
+                            for seg in &segs[..nsegs] {
+                                dmin = dmin.min(dist_to_segment(x, y, seg.0, seg.1, seg.2, seg.3));
+                            }
+                            if dmin <= half_w { cnt += 1; }
+                        }
+                    }
+                    let cov = cnt as f32 * inv;
+                    let idx = ((py * s + px) * 4) as usize;
+                    pixels[idx] = (cb * cov).round().min(255.0) as u8;
+                    pixels[idx + 1] = (cg * cov).round().min(255.0) as u8;
+                    pixels[idx + 2] = (cr * cov).round().min(255.0) as u8;
+                    pixels[idx + 3] = (cov * 255.0).round().min(255.0) as u8;
+                }
+            }
+            Some(Sprite { dc, _bmp: bmp })
+        }
+    }
+
+    /// 在 area 区域画抗锯齿标题栏图标（0=最小化，1=关闭）；返回 false 表示不可用。
+    pub fn draw_caption_icon(dc: HDC, which: u8, area: RECT, color: COLORREF) -> bool {
+        let s = area.width().min(area.height());
+        if dc == 0 || s <= 0 { return false; }
+        let Some(a) = apis() else { return false; };
+        let key = (which, s, color);
+        let sprite = CAPTION_SPRITES.with(|cell| {
+            let mut m = cell.borrow_mut();
+            if let Some(sp) = m.get(&key) { return Some(*sp); }
+            match build_caption_sprite(which, s, color) {
+                Some(sp) => { m.insert(key, sp); Some(sp) }
+                None => None,
+            }
+        });
+        let Some(sp) = sprite else { return false; };
+        let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+        let w = area.width().min(s);
+        unsafe {
+            (a.alpha_blend)(dc, area.left, area.top, w, s, sp.dc, 0, 0, w, s, bf);
+        }
+        true
     }
 
     /// 在 dc 的 box 区域画一个抗锯齿勾号；返回 false 表示不可用（调用方回退 GDI）。
