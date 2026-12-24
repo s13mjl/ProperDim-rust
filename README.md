@@ -47,7 +47,7 @@
 
 ```bash
 cargo build --release --offline     # 单个 exe（中英文运行时切换）→ target/release/ProperDim.exe
-cargo test --offline                # 36 项单元测试
+cargo test --offline                # 37 项单元测试
 ```
 
 除了正常启动，还有这些命令行开关（精确匹配，不受 exe 所在路径影响）：

@@ -45,6 +45,10 @@ pub struct WindowCtx {
     pub tab: u32,
     /// 是否已向系统登记 TrackMouseEvent(TME_LEAVE)（用于清除移出窗口后的 hover 高亮）
     pub tracking_mouse: bool,
+    /// 手动拖拽缩放状态（WS_POPUP 没有 WS_THICKFRAME，DefWindowProc 不会进入系统缩放循环）
+    pub resizing: bool,
+    pub resize_start_cursor: POINT,
+    pub resize_start_size: (i32, i32),
 }
 
 impl WindowCtx {
@@ -56,6 +60,9 @@ impl WindowCtx {
             scale: app::app().scale,
             tab: 0,
             tracking_mouse: false,
+            resizing: false,
+            resize_start_cursor: POINT::default(),
+            resize_start_size: (0, 0),
         }
     }
     pub fn px(&self, v: i32) -> i32 { s_at(v, self.scale) }
@@ -140,6 +147,37 @@ pub fn get_ctx(hwnd: HWND) -> *mut WindowCtx {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx }
 }
 
+/// 根据鼠标位移计算等比缩放后的新尺寸（保持起始宽高比，并限制在 min/max 之间）。
+/// 取位移比例更大的那个轴作为缩放系数，这样往右下拖、往左上拖都跟手。
+fn resized_size(start: (i32, i32), min: (i32, i32), max: (i32, i32), dx: i32, dy: i32) -> (i32, i32) {
+    let (sw, sh) = (start.0.max(1), start.1.max(1));
+    let sx = (sw + dx) as f64 / sw as f64;
+    let sy = (sh + dy) as f64 / sh as f64;
+    let mut scale = if (sx - 1.0).abs() >= (sy - 1.0).abs() { sx } else { sy };
+    if min.0 > 0 && min.1 > 0 {
+        let lo = (min.0 as f64 / sw as f64).max(min.1 as f64 / sh as f64);
+        if scale < lo { scale = lo; }
+    }
+    if max.0 > 0 && max.1 > 0 {
+        let hi = (max.0 as f64 / sw as f64).min(max.1 as f64 / sh as f64);
+        if scale > hi { scale = hi; }
+    }
+    scale = scale.max(0.1);
+    let nw = (sw as f64 * scale).round() as i32;
+    let nh = (sh as f64 * scale).round() as i32;
+    (nw, nh)
+}
+
+/// 开始手动拖拽缩放：记录按下时的屏幕光标位置与窗口物理尺寸，并捕获鼠标。
+fn begin_resize(ctx: &mut WindowCtx, hwnd: HWND, cursor_screen: POINT) {
+    let mut wr = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut wr); }
+    ctx.resizing = true;
+    ctx.resize_start_cursor = cursor_screen;
+    ctx.resize_start_size = (wr.width(), wr.height());
+    unsafe { SetCapture(hwnd); }
+}
+
 /// 根据控件类型决定悬停光标：可点击控件显示手型（IDC_HAND），拉伸角显示斜向双箭头。
 fn widget_cursor(kind: &Kind, tag: &str) -> *const u16 {
     match kind {
@@ -187,6 +225,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
     match msg {
         WM_ERASEBKGND => return 1,
         WM_SETCURSOR => {
+            if ctx.resizing {
+                SetCursor(LoadCursorW(NULL as HINSTANCE, IDC_SIZENWSE));
+                return 1;
+            }
             // 鼠标悬停在可点击控件上时显示手型，让控件看起来/感觉上能点；
             // 窗口右下角拉伸区显示斜向双箭头。
             let hit = loword(lparam as usize);
@@ -215,6 +257,11 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             ctx.ui.hover = None;
             for w in &mut ctx.ui.widgets { w.hover = false; }
             InvalidateRect(hwnd, std::ptr::null(), FALSE);
+            return 0;
+        }
+        WM_CAPTURECHANGED => {
+            // 捕获被系统收走（例如 Alt+Tab 切走）时结束拖拽缩放，避免状态卡住
+            ctx.resizing = false;
             return 0;
         }
         WM_PAINT => {
@@ -251,6 +298,16 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             if ctx.resizable && px > r.width() - ctx.px(16) && py > r.height() - ctx.px(16) { return HTBOTTOMRIGHT; }
             return HTCLIENT;
         }
+        WM_NCLBUTTONDOWN => {
+            // WS_POPUP（无 WS_THICKFRAME）下 DefWindowProc 不会进入系统缩放循环，
+            // 右下角拉伸由这里手动接管：记录起点并捕获鼠标，交给 WM_MOUSEMOVE 调整尺寸。
+            if ctx.resizable && (wparam as i32) == HTBOTTOMRIGHT as i32 {
+                let pt = POINT { x: lparam_x(lparam), y: lparam_y(lparam) };
+                begin_resize(ctx, hwnd, pt);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
         WM_LBUTTONDOWN => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
             let mut cr = RECT::default(); GetClientRect(hwnd, &mut cr);
@@ -260,8 +317,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 return 0;
             }
             if ctx.resizable && x > cr.width() - ctx.px(16) && y > cr.height() - ctx.px(16) {
-                ReleaseCapture();
-                SendMessageW(hwnd, 0x00A1, HTBOTTOMRIGHT as WPARAM, 0);
+                let mut pt = POINT::default();
+                GetCursorPos(&mut pt);
+                begin_resize(ctx, hwnd, pt);
                 return 0;
             }
             let ev = ctx.ui.mouse_down(x, y);
@@ -270,6 +328,11 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             return 0;
         }
         WM_LBUTTONUP => {
+            if ctx.resizing {
+                ctx.resizing = false;
+                ReleaseCapture();
+                return 0;
+            }
             let x = lparam_x(lparam); let y = lparam_y(lparam);
             let had_pressed = ctx.ui.pressed.is_some();
             let was_slider = ctx.ui.capture.is_some();
@@ -301,6 +364,20 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_MOUSEMOVE => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
+            // 拖拽右下角缩放中：按鼠标位移等比调整窗口尺寸（受 min/max 限制）
+            if ctx.resizing {
+                let mut pt = POINT::default();
+                GetCursorPos(&mut pt);
+                let dx = pt.x - ctx.resize_start_cursor.x;
+                let dy = pt.y - ctx.resize_start_cursor.y;
+                let (nw, nh) = resized_size(
+                    ctx.resize_start_size,
+                    (ctx.px(ctx.min_w), ctx.px(ctx.min_h)),
+                    (ctx.px(ctx.max_w), ctx.px(ctx.max_h)),
+                    dx, dy);
+                SetWindowPos(hwnd, NULL, 0, 0, nw, nh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                return 0;
+            }
             // 登记「鼠标离开窗口」通知，用于清除 hover 高亮
             if !ctx.tracking_mouse {
                 let mut tme = TRACKMOUSEEVENT {
@@ -578,6 +655,18 @@ pub fn mk(ctx: &WindowCtx, id: u32, x: i32, y: i32, cw: i32, ch: i32, kind: Kind
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_is_proportional_and_clamped() {
+        // 往右下角拖：等比例放大到 120%
+        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), 70, 40), (420, 240));
+        // 只往下拖（纵向位移更大）也要跟手
+        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), 0, 20), (385, 220));
+        // 往左上拖超出下限：夹在最小尺寸
+        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), -300, -300), (350, 200));
+        // 超出上限：夹在最大尺寸，且保持 350:200 比例
+        assert_eq!(resized_size((350, 200), (350, 200), (525, 300), 500, 500), (525, 300));
+    }
 
     #[test]
     fn clickable_widgets_use_hand_cursor() {

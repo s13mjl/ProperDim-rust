@@ -68,6 +68,7 @@ pub const WM_MOUSEMOVE: UINT = 0x0200;
 pub const WM_MOUSELEAVE: UINT = 0x02A3;
 /// 系统询问应显示的鼠标光标
 pub const WM_SETCURSOR: UINT = 0x0020;
+pub const WM_CAPTURECHANGED: UINT = 0x0215;
 pub const TME_LEAVE: u32 = 0x00000002;
 pub const WM_LBUTTONDOWN: UINT = 0x0201;
 pub const WM_LBUTTONUP: UINT = 0x0202;
