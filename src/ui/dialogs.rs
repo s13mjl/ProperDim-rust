@@ -136,10 +136,8 @@ fn show_or_create(slot: &mut HWND, cls_name: &str, title: &str, cw: i32, ch: i32
     app::begin_modal(); // 对应 ShowDialog()
     unsafe {
         ShowWindow(h, SW_SHOW);
-        // 模态期间保持在最上层：切换到其它应用后对话框不会被压到最底下导致无法操作；
-        // 关闭对话框时它会被隐藏，不会长期霸占最上层。
-        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // 不强制 HWND_TOPMOST：对话框已归属主面板，正常随本应用一起切前/切后，
+        // 避免把对话框单独悬浮在其他应用（如资源管理器）之上造成层级怪异。
         SetForegroundWindow(h);
         InvalidateRect(h, std::ptr::null(), FALSE);
     }

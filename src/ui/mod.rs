@@ -599,6 +599,12 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 app::app().last_menu_close_tick = app::now_ms();
                 app::set_tooltip_brightness();
             }
+            // 主控制面板被重新激活（如点击任务栏图标）时，若还有模态对话框打开，
+            // 把对话框带回前台，保证它始终压在主窗口上面且可操作。
+            if ctx.kind == WindowKind::ControlPanel && (wparam & 0xFFFF) != 0
+                && app::app().modal_depth > 0 {
+                app::focus_modal_dialog();
+            }
             return 0;
         }
         WM_GETMINMAXINFO => {

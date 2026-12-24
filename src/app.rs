@@ -258,6 +258,19 @@ pub fn handle_tray_msg(lparam: LPARAM) {
 // ---------------------------------------------------------------------------
 // 窗口显示 / 生命周期
 // ---------------------------------------------------------------------------
+/// 若有可见的模态对话框，把它带到前台。
+/// 对话框已归属主控制面板（始终在主窗口之上）；主窗口被激活/点击时调用，保证模态对话框回到最前。
+pub fn focus_modal_dialog() -> bool {
+    let a = app();
+    for h in [a.hwnd_warning, a.hwnd_schedule, a.hwnd_min, a.hwnd_info] {
+        if h != NULL && unsafe { IsWindowVisible(h) } != 0 {
+            unsafe { SetForegroundWindow(h); }
+            return true;
+        }
+    }
+    false
+}
+
 /// 对应 `ScheduleEvaluated` / `ScheduleTriggered` 事件订阅的 `RefreshList()`。
 pub fn refresh_panel_list() {
     let h = app().hwnd_panel;
