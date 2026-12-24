@@ -311,8 +311,10 @@ pub fn layout_control_panel(ctx: &mut WindowCtx, w: i32, h: i32) {
             ctx.ui.widgets.push(mk(ctx, ID_DEC_TEXT, w - 140, 114, 130, 22,
                 Kind::TextBox(st.decrease_hotkey.clone())));
             if let Some(t) = ctx.ui.widgets.last_mut() { t.tag = "hotkey".into(); }
-            ctx.ui.widgets.push(mk(ctx, 102, 20, 142, w - 40, 18,
-                Kind::Label(l.hotkey_hint.into(), 11, c::MUTED)));
+            let mut hint = mk(ctx, 102, 20, 142, w - 40, 18,
+                Kind::Label(l.hotkey_hint.into(), 11, c::MUTED));
+            hint.tag = "hotkey_hint".into();
+            ctx.ui.widgets.push(hint);
             if !st.hotkeys_enabled {
                 for id in [ID_INC_TEXT, ID_DEC_TEXT] { ctx.ui.set_enabled(id, false); }
             }
@@ -373,6 +375,22 @@ pub fn record_hotkey(ctx: &mut WindowCtx, id: u32, vk: u32, lparam: LPARAM) {
     let mut a = app::app();
     if id == ID_INC_TEXT { a.settings.increase_hotkey = text; }
     else if id == ID_DEC_TEXT { a.settings.decrease_hotkey = text; }
+    let (inc, dec, en, hwnd) = (a.settings.increase_hotkey.clone(),
+        a.settings.decrease_hotkey.clone(), a.settings.hotkeys_enabled, a.hwnd_controller);
+    if !a.backend.register_hotkeys(hwnd, en, &inc, &dec) {
+        a.settings.hotkeys_enabled = false;
+        ctx.ui.set_checked(ID_HOTKEY_CHECK, false);
+    }
+    config::save(&a.settings);
+    unsafe { InvalidateRect(a.hwnd_panel, std::ptr::null(), FALSE); }
+}
+
+/// 清空指定热键输入框（录制等待时按 Esc）：把对应设置清空、重新注册剩余热键并保存。
+pub fn clear_hotkey(ctx: &mut WindowCtx, id: u32) {
+    ctx.ui.set_text(id, "");
+    let mut a = app::app();
+    if id == ID_INC_TEXT { a.settings.increase_hotkey.clear(); }
+    else if id == ID_DEC_TEXT { a.settings.decrease_hotkey.clear(); }
     let (inc, dec, en, hwnd) = (a.settings.increase_hotkey.clone(),
         a.settings.decrease_hotkey.clone(), a.settings.hotkeys_enabled, a.hwnd_controller);
     if !a.backend.register_hotkeys(hwnd, en, &inc, &dec) {

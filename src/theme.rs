@@ -354,9 +354,13 @@ impl Ui {
     }
 
     pub fn draw(&self, p: &mut Painter) {
+        let hotkey_recording = self.focus
+            .and_then(|f| self.widgets.iter().find(|w| w.id == f))
+            .map(|w| w.tag == "hotkey")
+            .unwrap_or(false);
         for w in &self.widgets {
             if !w.visible { continue; }
-            draw_widget(p, w);
+            draw_widget(p, w, Some(w.id) == self.focus, hotkey_recording);
             if self.focus_visible && Some(w.id) == self.focus {
                 // 对应 App.xaml 的 GrayFocusVisual：
                 // Rectangle Margin="-2" StrokeThickness="1" Stroke="#888888" StrokeDashArray="1 2"
@@ -511,7 +515,7 @@ fn slider_value(r: RECT, x: i32, y: i32, min: f64, max: f64, vertical: bool) -> 
     min + t.clamp(0.0, 1.0) * (max - min)
 }
 
-fn draw_widget(p: &mut Painter, w: &Widget) {
+fn draw_widget(p: &mut Painter, w: &Widget, focused: bool, hotkey_recording: bool) {
     let r = w.rect;
     let dim = !w.enabled;
     let hot = w.hover && !dim;
@@ -521,6 +525,11 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
             let multi = w.tag == "wrap" || w.tag == "wrap_center";
             let mut flags: u32 = if w.tag == "center" || w.tag == "wrap_center" { DT_CENTER } else { DT_LEFT };
             if multi { flags |= DT_WORDBREAK; } else { flags |= DT_VCENTER | DT_SINGLELINE; }
+            // 正在录入热键时，下方提示切换为「正在录入…Esc 清空」，给出明确的等待输入反馈
+            if w.tag == "hotkey_hint" && hotkey_recording {
+                p.text(crate::i18n::L.hotkey_recording_hint, r, c::HOVER_BORDER, *size, flags);
+                return;
+            }
             // 日程列表行（可点击选中/双击编辑）悬停时文字提亮
             let col = if dim { c::DIM } else if hot && w.tag.starts_with("row") { c::WHITE } else { *color };
             p.text(s, r, col, *size, flags);
@@ -628,10 +637,27 @@ fn draw_widget(p: &mut Painter, w: &Widget) {
             }
         }
         Kind::TextBox(s) | Kind::Combo(s) => {
-            let border = if hot { c::HOVER_BORDER } else { c::BORDER };
-            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, c::PANEL, Some(border));
+            let is_hotkey = w.tag == "hotkey";
+            let recording = is_hotkey && focused;
+            let border = if recording || hot { c::HOVER_BORDER } else { c::BORDER };
+            let box_fill = if recording { c::HOVER_BG } else { c::PANEL };
+            p.round(RECT::new(r.left, r.top, r.right - 1, r.bottom - 1), 2, box_fill, Some(border));
             let tr = r.deflate(p.px(4));
-            p.text(s, tr, fg, 11, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if recording {
+                // 等待录入热键：空值显示占位提示；已有值也高亮显示，配合下方蓝色提示文字
+                if s.trim().is_empty() {
+                    p.text(crate::i18n::L.hotkey_placeholder, tr, c::HOVER_BORDER, 11,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    p.text(s, tr, c::HOVER_BORDER, 11,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+            } else if is_hotkey {
+                // 热键文本在输入框内居中
+                p.text(s, tr, fg, 11, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                p.text(s, tr, fg, 11, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
             if matches!(w.kind, Kind::Combo(_)) {
                 let cx = r.right - p.px(12);
                 let cy = (r.top + r.bottom) / 2;

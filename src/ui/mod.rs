@@ -371,7 +371,12 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 begin_resize(ctx, hwnd, pt);
                 return 0;
             }
+            let prev_focus = ctx.ui.focus;
             let ev = ctx.ui.mouse_down(x, y);
+            if prev_focus != ctx.ui.focus {
+                // 焦点变化（例如进入/离开热键输入框）要立即刷新录入提示与焦点外观
+                InvalidateRect(hwnd, std::ptr::null(), FALSE);
+            }
             if ctx.ui.capture.is_some() { SetCapture(hwnd); }
             dispatch(ctx, ev, hwnd);
             return 0;
@@ -478,6 +483,21 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = wparam as i32;
+            // 正在录入热键时优先处理：Esc 清空该热键（不再把窗口最小化/隐藏），其余按键录制组合键
+            if let Some(id) = ctx.ui.focus {
+                let is_hotkey = ctx.ui.get(id).map(|w| w.tag.as_str()) == Some("hotkey");
+                if is_hotkey {
+                    if msg == WM_KEYDOWN && vk == VK_ESCAPE {
+                        panels::clear_hotkey(ctx, id);
+                        ctx.ui.focus = None;
+                        ctx.ui.focus_visible = false;
+                        InvalidateRect(hwnd, std::ptr::null(), FALSE);
+                    } else {
+                        panels::record_hotkey(ctx, id, wparam as u32, lparam);
+                    }
+                    return 0;
+                }
+            }
             if msg == WM_KEYDOWN && vk == VK_ESCAPE {
                 match ctx.kind {
                     WindowKind::Controller => {}
@@ -496,7 +516,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 }
                 return 0;
             }
-            // 对应 HotkeyTextBox_PreviewKeyDown：录制组合键
+            // 对应 HotkeyTextBox_PreviewKeyDown：录制组合键（已在上面热键焦点分支处理；此处保留给非热键焦点场景）
             if let Some(id) = ctx.ui.focus {
                 let is_hotkey = ctx.ui.get(id).map(|w| w.tag.as_str()) == Some("hotkey");
                 if is_hotkey {
