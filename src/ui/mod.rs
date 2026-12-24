@@ -47,9 +47,12 @@ pub struct WindowCtx {
     pub tracking_mouse: bool,
     /// 手动拖拽缩放状态（WS_POPUP 没有 WS_THICKFRAME，DefWindowProc 不会进入系统缩放循环）
     pub resizing: bool,
+    /// 开始拖拽时鼠标的客户区坐标（窗口左上角不动，客户区坐标差即位移，无需每帧 GetCursorPos）
     pub resize_start_cursor: POINT,
     pub resize_start_size: (i32, i32),
-    /// 上次应用缩放时刻（QPC），用于把高刷鼠标的输入合并到 ~60Hz，避免逐事件重排/重绘
+    /// 上一次已应用的窗口尺寸，用于跳过尺寸未变化的重复重绘
+    pub resize_last_size: (i32, i32),
+    /// 上次应用缩放时刻（QPC），用于把高刷鼠标的输入合并到目标帧率
     pub resize_qpc: i64,
 }
 
@@ -65,6 +68,7 @@ impl WindowCtx {
             resizing: false,
             resize_start_cursor: POINT::default(),
             resize_start_size: (0, 0),
+            resize_last_size: (0, 0),
             resize_qpc: 0,
         }
     }
@@ -150,6 +154,9 @@ pub fn get_ctx(hwnd: HWND) -> *mut WindowCtx {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx }
 }
 
+/// 缩放拖拽的目标帧间隔：约 330Hz 上限，留足余量保证 180fps 以上（实际帧率受鼠标回报率/绘制耗时限制）。
+const RESIZE_FRAME_MS: f64 = 3.0;
+
 /// 可缩放窗口允许拉到的最大逻辑尺寸：足够大（4K 级），同时避免极端病态值。
 pub const MAX_WINDOW_W: i32 = 4096;
 pub const MAX_WINDOW_H: i32 = 4096;
@@ -166,37 +173,45 @@ fn resized_size(start: (i32, i32), min: (i32, i32), max: (i32, i32), dx: i32, dy
     (nw.max(1), nh.max(1))
 }
 
-/// 开始手动拖拽缩放：记录按下时的屏幕光标位置与窗口物理尺寸，并捕获鼠标。
+/// 开始手动拖拽缩放：记录按下时的光标位置（转为客户区坐标，窗口左上角固定不动）
+/// 与窗口物理尺寸，并捕获鼠标。
 fn begin_resize(ctx: &mut WindowCtx, hwnd: HWND, cursor_screen: POINT) {
     let mut wr = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut wr); }
+    let mut pt = cursor_screen;
+    unsafe { ScreenToClient(hwnd, &mut pt); }
     ctx.resizing = true;
-    ctx.resize_start_cursor = cursor_screen;
+    ctx.resize_start_cursor = pt;
     ctx.resize_start_size = (wr.width(), wr.height());
+    ctx.resize_last_size = ctx.resize_start_size;
     ctx.resize_qpc = 0;
     unsafe { SetCapture(hwnd); }
 }
 
-/// 把当前鼠标位移应用到窗口尺寸（等比、受 min/max 限制），并同步完成整帧重绘。
+/// 把当前鼠标位移（客户区坐标差）应用到窗口尺寸（宽高独立、受 min/max 限制），
+/// 并同步完成整帧重绘。尺寸没有变化（例如顶到最小/最大边界）时直接跳过，避免无效重绘。
 /// 关键：SetWindowPos 用 SWP_NOCOPYBITS 不保留旧画面，随后 Invalidate + UpdateWindow
 /// 同步画完新一帧再返回消息循环——否则快速拖动时 WM_PAINT 会被鼠标消息饿死，
 /// 窗口表面停留在被拉伸的旧画面上，看起来就是严重撕裂/拖影。
-fn apply_resize(ctx: &mut WindowCtx, hwnd: HWND) {
-    let mut pt = POINT::default();
-    unsafe { GetCursorPos(&mut pt); }
-    let dx = pt.x - ctx.resize_start_cursor.x;
-    let dy = pt.y - ctx.resize_start_cursor.y;
+fn apply_resize(ctx: &mut WindowCtx, hwnd: HWND, x: i32, y: i32) {
+    let dx = x - ctx.resize_start_cursor.x;
+    let dy = y - ctx.resize_start_cursor.y;
     let (nw, nh) = resized_size(
         ctx.resize_start_size,
         (ctx.px(ctx.min_w), ctx.px(ctx.min_h)),
         (ctx.px(ctx.max_w), ctx.px(ctx.max_h)),
         dx, dy);
+    if (nw, nh) == ctx.resize_last_size {
+        ctx.resize_qpc = qpc_now();
+        return;
+    }
     unsafe {
         SetWindowPos(hwnd, NULL, 0, 0, nw, nh,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
         InvalidateRect(hwnd, std::ptr::null(), FALSE);
         UpdateWindow(hwnd);
     }
+    ctx.resize_last_size = (nw, nh);
     ctx.resize_qpc = qpc_now();
 }
 
@@ -283,8 +298,14 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_CAPTURECHANGED => {
             // 捕获被系统收走（例如 Alt+Tab 切走）时结束拖拽缩放，避免状态卡住
-            ctx.resizing = false;
-            ctx.resize_qpc = 0;
+            if ctx.resizing {
+                ctx.resizing = false;
+                ctx.resize_qpc = 0;
+                let mut cr = RECT::default();
+                GetClientRect(hwnd, &mut cr);
+                theme::apply_round_region(hwnd, cr.width(), cr.height(), ctx.px(8));
+                app::trigger_save();
+            }
             return 0;
         }
         WM_PAINT => {
@@ -351,11 +372,17 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
             return 0;
         }
         WM_LBUTTONUP => {
+            let x = lparam_x(lparam); let y = lparam_y(lparam);
             if ctx.resizing {
-                // 补一次最终位置（可能被 15ms 节流丢掉最后一帧），并同步画完整帧
-                apply_resize(ctx, hwnd);
+                // 补一次最终位置（可能被帧率节流丢掉最后一帧），并同步画完整帧
+                apply_resize(ctx, hwnd, x, y);
                 ctx.resizing = false;
                 ctx.resize_qpc = 0;
+                // 拖拽期间跳过的圆角区域与配置保存，在结束时补做一次
+                let mut cr = RECT::default();
+                GetClientRect(hwnd, &mut cr);
+                theme::apply_round_region(hwnd, cr.width(), cr.height(), ctx.px(8));
+                app::trigger_save();
                 ReleaseCapture();
                 return 0;
             }
@@ -390,12 +417,13 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_MOUSEMOVE => {
             let x = lparam_x(lparam); let y = lparam_y(lparam);
-            // 拖拽右下角缩放中：按 ~60Hz 合并输入，每个应用帧都同步重绘（避免撕裂/拖影）
+            // 拖拽右下角缩放中：按 QPC 节流到目标帧率（约 330Hz 上限，保证 180fps 以上），
+// 每个应用帧都同步重绘（避免撕裂/拖影）；尺寸未变时跳过重绘。
             if ctx.resizing {
-                if ctx.resize_qpc != 0 && qpc_ms(qpc_now() - ctx.resize_qpc) < 15.0 {
+                if ctx.resize_qpc != 0 && qpc_ms(qpc_now() - ctx.resize_qpc) < RESIZE_FRAME_MS {
                     return 0;
                 }
-                apply_resize(ctx, hwnd);
+                apply_resize(ctx, hwnd, x, y);
                 return 0;
             }
             // 登记「鼠标离开窗口」通知，用于清除 hover 高亮
@@ -559,7 +587,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
         }
         WM_SIZE => {
             let w = loword(lparam as usize); let h = hiword(lparam as usize);
-            theme::apply_round_region(hwnd, w, h, ctx.px(8));
+            // 拖拽缩放期间跳过圆角区域重建（SetWindowRgn 较重），结束时补一次
+            if !ctx.resizing {
+                theme::apply_round_region(hwnd, w, h, ctx.px(8));
+            }
             // 最小化时 wParam=SIZE_MINIMIZED、w/h=0。若把 0 写进配置，
             // 下次启动会按 0 尺寸创建窗口，表现为“进程在、窗口看不见”。
             // 同理过滤其它 0 尺寸消息（窗口刚创建/销毁时也可能出现）。
@@ -571,23 +602,23 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wparam: WPARAM, lp
                 match ctx.kind {
                     WindowKind::ControlPanel => {
                         a.settings.control_panel_width = lw; a.settings.control_panel_height = lh;
-                        app::trigger_save();
+                        if !ctx.resizing { app::trigger_save(); }
                     }
                     WindowKind::ScheduleDialog => {
                         a.settings.schedule_dialog_width = lw; a.settings.schedule_dialog_height = lh;
-                        app::trigger_save();
+                        if !ctx.resizing { app::trigger_save(); }
                     }
                     WindowKind::MinDialog => {
                         a.settings.min_brightness_dialog_width = lw; a.settings.min_brightness_dialog_height = lh;
-                        app::trigger_save();
+                        if !ctx.resizing { app::trigger_save(); }
                     }
                     WindowKind::InfoWindow => {
                         a.settings.app_info_window_width = lw; a.settings.app_info_window_height = lh;
-                        app::trigger_save();
+                        if !ctx.resizing { app::trigger_save(); }
                     }
                     WindowKind::Warning => {
                         a.settings.warning_message_width = lw; a.settings.warning_message_height = lh;
-                        app::trigger_save();
+                        if !ctx.resizing { app::trigger_save(); }
                     }
                     _ => {}
                 }
