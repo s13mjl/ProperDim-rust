@@ -910,12 +910,14 @@ pub mod gp {
         let c = key.c;
         if c <= 0 { return None; }
         let r = key.r as f32;
-        let fb = (key.fill & 0xFF) as f32;
+        // COLORREF 是 0x00BBGGRR：低字节是 R、高字节是 B；而 32bpp DIB 内存顺序是 B,G,R,A。
+        // 注意别把高低字节写反，否则蓝色边框的圆角会变成黄橙色。
+        let fr = (key.fill & 0xFF) as f32;
         let fg = ((key.fill >> 8) & 0xFF) as f32;
-        let fr = ((key.fill >> 16) & 0xFF) as f32;
-        let bb = (key.border & 0xFF) as f32;
+        let fb = ((key.fill >> 16) & 0xFF) as f32;
+        let br = (key.border & 0xFF) as f32;
         let bg = ((key.border >> 8) & 0xFF) as f32;
-        let br = ((key.border >> 16) & 0xFF) as f32;
+        let bb = ((key.border >> 16) & 0xFF) as f32;
         let has_b = key.has_border;
         const N: i32 = 4;
         let inv = 1.0f32 / (N * N) as f32;
@@ -965,7 +967,7 @@ pub mod gp {
                         }
                         let idx = ((py * c + px) * 4) as usize;
                         let total = (fcnt + bcnt) as f32;
-                        // 预乘 alpha：每个子样本按它的颜色累加，未覆盖样本贡献 0
+                        // 预乘 alpha：每个子样本按它的颜色累加，未覆盖样本贡献 0；DIB 字节序为 B,G,R,A
                         pixels[idx] = ((fcnt as f32 * fb + bcnt as f32 * bb) * inv).round().min(255.0) as u8;
                         pixels[idx + 1] = ((fcnt as f32 * fg + bcnt as f32 * bg) * inv).round().min(255.0) as u8;
                         pixels[idx + 2] = ((fcnt as f32 * fr + bcnt as f32 * br) * inv).round().min(255.0) as u8;
@@ -1111,10 +1113,16 @@ mod tests {
             // w=32,h=24,radius=4，放在 (4,3)
             p.round(RECT::new(4, 3, 36, 27), 4, fill, Some(border));
             let mut blended = 0;
+            let mut bad_hue = 0;
             for y in 2..10 {
                 for x in 3..12 {
                     let px = GetPixel(p.dc, x, y);
-                    if px != bg && px != fill && px != border { blended += 1; }
+                    if px != bg && px != fill && px != border {
+                        blended += 1;
+                        // 蓝色边框 + 蓝灰填充的抗锯齿过渡像素，B 通道必须大于等于 R 通道
+                        // （通道写反会出现 R 高 B 低的黄橙色边）
+                        if (px >> 16) & 0xFF < px & 0xFF { bad_hue += 1; }
+                    }
                 }
             }
             // 外角（完全在圆角外）应保持背景，中心应为填充色
@@ -1126,6 +1134,7 @@ mod tests {
             DeleteDC(dc);
             ReleaseDC(0, screen);
             assert!(blended > 0, "圆角没有任何抗锯齿过渡像素");
+            assert_eq!(bad_hue, 0, "抗锯齿过渡像素颜色通道写反（出现黄/橙色边缘）");
             assert_eq!(corner, bg, "圆角外侧应透明（露出背景）");
             assert_eq!(center, fill, "控件中心应为填充色，实际 {:06X} 期望 {:06X}", center, fill);
         }
