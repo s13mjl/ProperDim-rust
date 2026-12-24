@@ -317,24 +317,12 @@ pub fn on_schedule(ctx: &mut WindowCtx, ev: Event, hwnd: HWND) {
                     app::trigger_save();
                 }
                 ID_SCH_HOUR => {
-                    let (h, is24) = {
-                        let a = app::app();
-                        (a.scratch.sch_time.0, a.scratch.sch_24h)
-                    };
-                    let cur = if is24 { h } else { let x = h % 12; if x == 0 { 12 } else { x } } as usize;
-                    let len = if is24 { 24 } else { 12 };
-                    let visible = len.min(COMBO_VISIBLE_ROWS);
-                    let max_scroll = len.saturating_sub(visible);
-                    let scroll = cur.saturating_sub(visible / 2).min(max_scroll);
-                    app::app().scratch.combo_open = Some((0, scroll));
+                    // 打开下拉列表时始终从最顶部（第一个选项）开始显示，不自动跳到当前时间
+                    app::app().scratch.combo_open = Some((0, 0));
                     relayout_hwnd(ctx, hwnd);
                 }
                 ID_SCH_MINUTE => {
-                    let cur = app::app().scratch.sch_time.1 as usize;
-                    let visible = 60usize.min(COMBO_VISIBLE_ROWS);
-                    let max_scroll = 60usize.saturating_sub(visible);
-                    let scroll = cur.saturating_sub(visible / 2).min(max_scroll);
-                    app::app().scratch.combo_open = Some((1, scroll));
+                    app::app().scratch.combo_open = Some((1, 0));
                     relayout_hwnd(ctx, hwnd);
                 }
                 ID_SCH_AM | ID_SCH_PM => {
